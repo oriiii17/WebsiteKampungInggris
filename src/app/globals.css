@@ -11,12 +11,16 @@
   position: fixed;
   z-index: -1;
   inset: 0;
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
   pointer-events: none;
   overflow: hidden;
-  background-color: #f7f7f6;
+  background-color: #f8f7f3;
 }
 .site-background::before, .site-background::after { position: absolute; inset: 0; content: ""; }
 .site-background::before { background: url("/images/latar-belakang.webp") center / cover no-repeat; opacity: .58; }
+.site-background::after { background: linear-gradient(rgba(248, 247, 243, .42), rgba(248, 247, 243, .42)); }
 .site-surface { background-color: transparent; background-image: none; }
 
 @layer base {
@@ -53,7 +57,7 @@
   html {
     scroll-behavior: smooth;
     scroll-padding-top: 5.5rem;
-    background: #f7f7f6;
+    background: #f8f7f3;
   }
 
   body {
@@ -1010,20 +1014,28 @@ input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px #fff inset; }
 
 @media (max-width: 768px) {
   .site-background::before {
-    background-image: url("/images/latar-hiasan-kiri.webp");
-    background-position: left top;
-    background-size: 150px auto;
+    background-image: url("/images/latar-belakang-mobile.webp");
+    background-position: left center;
+    background-size: cover;
     background-repeat: no-repeat;
-    opacity: .6;
+    opacity: .62;
   }
   .site-background::after {
-    background-image: url("/images/latar-hiasan-kiri.webp");
-    background-position: left bottom;
-    background-size: 150px auto;
-    background-repeat: no-repeat;
-    transform: scaleX(-1);
-    opacity: .6;
+    background: linear-gradient(rgba(248, 247, 243, .42), rgba(248, 247, 243, .42));
   }
+  html, .site-background { background-color: #f8f7f3; }
+}
+
+@media (orientation: portrait) and (min-width: 769px) and (max-width: 1024px) {
+  .site-background::before {
+    background-image: url("/images/latar-belakang-mobile.webp");
+    background-position: left center;
+    background-size: cover;
+    background-repeat: no-repeat;
+    opacity: .62;
+  }
+  .site-background::after { background: linear-gradient(rgba(248, 247, 243, .42), rgba(248, 247, 243, .42)); }
+  html, .site-background { background-color: #f8f7f3; }
 }
 
 @media (min-width: 769px) {
@@ -1033,7 +1045,7 @@ input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px #fff inset; }
   body:has(.auth-admin-shell) .site-background::after { opacity: .28; }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   body:has(.admin-theme) .site-background::before,
   body:has(.auth-admin-shell) .site-background::before,
   body:has(.admin-theme) .site-background::after,
