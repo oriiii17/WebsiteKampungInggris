@@ -8,7 +8,7 @@
   --admin-border: var(--rule);
   min-height: 100vh;
   overflow-x: clip;
-  background: var(--admin-page) !important;
+  background: transparent !important;
   color: var(--admin-text) !important;
   accent-color: var(--admin-forest);
   color-scheme: light;

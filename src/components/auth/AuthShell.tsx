@@ -18,7 +18,6 @@ export default function AuthShell({ children, image, imageAlt, imageTitle, image
   </div>;
 
   return <main className={`workbook-auth auth-shell-main${admin ? " auth-admin-shell" : ""}`}>
-    {admin && <div className="site-background" aria-hidden="true" />}
     {admin ? <div className="auth-admin-layout">
       <header className="auth-admin-header"><Link href="/" aria-label="Sapen English Village, kembali ke beranda"><Image src="/sapen-english-village-logo.jpg" alt="Sapen English Village" width={651} height={453} priority /></Link><Link href="/" className="auth-back-link">← Kembali ke beranda</Link></header>
       {grid}

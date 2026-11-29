@@ -72,6 +72,7 @@ export default async function RootLayout({
   return (
     <html lang="id">
       <body className="flex min-h-dvh flex-col font-sans">
+        <div className="site-background" aria-hidden="true" />
         <ConfirmDialogProvider>
         <ClassCartProvider initialIdentity={cartIdentity} initialIds={initialCartIds}>
         <AppDialogProvider>

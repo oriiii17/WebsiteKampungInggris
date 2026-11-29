@@ -10,14 +10,14 @@
 .site-background {
   position: fixed;
   z-index: -1;
-  inset: 72px 0 0;
+  inset: 0;
   pointer-events: none;
   overflow: hidden;
+  background-color: #f7f7f6;
 }
 .site-background::before, .site-background::after { position: absolute; inset: 0; content: ""; }
-.site-background::before { background: url("/images/baru/LatarBelakang.webp") center / cover no-repeat; opacity: .52; transform: scale(1.015); }
-.site-background::after { background: var(--site-background-mask); }
-.site-surface { background-color: transparent; background-image: var(--site-background-mask); }
+.site-background::before { background: url("/images/latar-belakang.webp") center / cover no-repeat; opacity: .58; }
+.site-surface { background-color: transparent; background-image: none; }
 
 @layer base {
   :root {
@@ -48,15 +48,12 @@
     --motion-fast: 150ms;
     --motion-standard: 220ms;
     --bottom-nav-h: 64px;
-    --site-background-mask: linear-gradient(118deg, rgba(253, 249, 240, .45) 0%, rgba(253, 249, 240, .54) 48%, rgba(253, 249, 240, .47) 100%);
   }
 
   html {
     scroll-behavior: smooth;
     scroll-padding-top: 5.5rem;
-    background: var(--paper);
-    background-image: radial-gradient(rgba(36, 75, 58, .075) .7px, transparent .7px);
-    background-size: 18px 18px;
+    background: #f7f7f6;
   }
 
   body {
@@ -181,12 +178,11 @@ button:disabled { cursor: not-allowed; }
 }
 
 .workbook-page {
-  background-color: transparent;
-  background-image:
-    radial-gradient(rgba(36, 75, 58, .055) .65px, transparent .65px),
-    linear-gradient(135deg, rgba(255, 252, 245, .55), transparent 42%, rgba(229, 191, 79, .06));
-  background-size: 20px 20px, 100% 100%;
+  background-color: transparent !important;
+  background-image: none !important;
 }
+
+#main-content > main { background-color: transparent !important; background-image: none !important; }
 
 .workbook-wrap { width: min(100% - 2.5rem, 1280px); margin-inline: auto; }
 .workbook-spread {
@@ -250,11 +246,7 @@ button:disabled { cursor: not-allowed; }
 .workbook-auth-card { width: min(100%, 32rem); padding: clamp(1.5rem, 4vw, 2rem); background: var(--paper-light); border: 1px solid var(--rule); border-radius: 16px; box-shadow: var(--page-shadow); }
 .workbook-auth-heading { font-family: var(--font-fraunces), Georgia, serif; font-size: clamp(2rem, 4.5vw, 3rem); line-height: 1.1; letter-spacing: -.012em; }
 
-.sapen-kawung {
-  background-image: linear-gradient(135deg, rgba(253, 249, 240, .28), rgba(230, 234, 223, .16)), url("/images/kawung-subtle.svg");
-  background-repeat: no-repeat, repeat;
-  background-size: 100% 100%, 160px 160px;
-}
+.sapen-kawung { background-image: none; }
 
 .illustration-frame {
   position: relative;
@@ -363,7 +355,7 @@ input:focus, textarea:focus, select:focus {
 [class*="bg-[#E8F0E9]"] { background-color: #f1f5f9 !important; }
 [class*="border-[#E5E7EB]"] { border-color: var(--rule) !important; }
 
-.workbook-page { background-color: transparent; }
+.workbook-page { background-color: transparent !important; background-image: none !important; }
 .workbook-auth { background-color: transparent; }
 .workbook-spread, .workbook-auth-card, .white-card { border-radius: 16px; }
 .workbook-auth-card, [class*="rounded-xl"][class*="border"] { box-shadow: var(--page-shadow); }
@@ -1006,7 +998,6 @@ input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px #fff inset; }
 .faq-panel { max-width: none; padding: .1rem 1rem 1rem; }
 
 @media (max-width: 767px) {
-  .site-background { inset-block-start: 56px; }
   .faq-accordion { gap: .25rem; border: 0; }
   .faq-item { border: 0; border-radius: 14px; background: transparent; box-shadow: none; }
   .faq-trigger { min-height: 60px; padding: .8rem 1rem; }
@@ -1015,6 +1006,38 @@ input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px #fff inset; }
   .faq-panel[hidden] { display: none; }
   .faq-panel:not([hidden]) { animation: faq-answer-in 160ms ease-out both; }
   .auth-password-control input { padding-right: 3.5rem; }
+}
+
+@media (max-width: 768px) {
+  .site-background::before {
+    background-image: url("/images/latar-hiasan-kiri.webp");
+    background-position: left top;
+    background-size: 150px auto;
+    background-repeat: no-repeat;
+    opacity: .6;
+  }
+  .site-background::after {
+    background-image: url("/images/latar-hiasan-kiri.webp");
+    background-position: left bottom;
+    background-size: 150px auto;
+    background-repeat: no-repeat;
+    transform: scaleX(-1);
+    opacity: .6;
+  }
+}
+
+@media (min-width: 769px) {
+  body:has(.admin-theme) .site-background::before,
+  body:has(.auth-admin-shell) .site-background::before { opacity: .28; }
+  body:has(.admin-theme) .site-background::after,
+  body:has(.auth-admin-shell) .site-background::after { opacity: .28; }
+}
+
+@media (max-width: 768px) {
+  body:has(.admin-theme) .site-background::before,
+  body:has(.auth-admin-shell) .site-background::before,
+  body:has(.admin-theme) .site-background::after,
+  body:has(.auth-admin-shell) .site-background::after { opacity: .3; }
 }
 @media (max-width: 767px) and (prefers-reduced-motion: reduce) { .faq-panel:not([hidden]) { animation: none; } }
 
