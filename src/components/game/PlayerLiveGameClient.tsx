@@ -2,25 +2,27 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Gamepad2, CheckCircle2, XCircle, Clock, Trophy, Loader2, ArrowRight, Send, Volume2, Crown, Medal } from "lucide-react";
+import { Gamepad2, CheckCircle2, XCircle, Clock, Trophy, Loader2, ArrowRight, Send, Volume2, Crown, Medal, LogOut, Circle, Triangle, Square, Diamond, X } from "lucide-react";
 import confetti from "canvas-confetti";
 import { markGuestGameCompleted } from "@/lib/guest-game-progress";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type Q = any;
 interface PlayerInfo { id: string; name: string; score: number; }
 interface SessionState { pin: string; gameId?: string; templateTitle: string; status: "lobby" | "question" | "reveal" | "podium" | "closed"; currentQuestionIndex: number; totalQuestions: number; questionStartedAt: number; timeLimitSec: number; currentQuestion: Q | null; playersList: PlayerInfo[]; }
 
 const SHAPES = [
-  { symbol: "○", bg: "bg-red-500 hover:bg-red-600" },
-  { symbol: "△", bg: "bg-blue-500 hover:bg-blue-600" },
-  { symbol: "□", bg: "bg-amber-500 hover:bg-amber-600" },
-  { symbol: "◇", bg: "bg-emerald-600 hover:bg-emerald-700" },
+  { Icon: Circle, bg: "bg-red-500 hover:bg-red-600" },
+  { Icon: Triangle, bg: "bg-blue-500 hover:bg-blue-600" },
+  { Icon: Square, bg: "bg-amber-700 hover:bg-amber-800" },
+  { Icon: Diamond, bg: "bg-emerald-600 hover:bg-emerald-700" },
 ];
 
 function shuffle<T>(arr: T[]): T[] { const a = [...arr]; for (let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
 export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode = false, guestParticipantId, saveHistory = false }: { pin: string; guestMode?: boolean; sessionMode?: boolean; guestParticipantId?: string; saveHistory?: boolean }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [playerId, setPlayerId] = useState("");
   const [playerName, setPlayerName] = useState("");
   const [guestMode, setGuestMode] = useState(initialGuestMode);
@@ -31,6 +33,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const [state, setState] = useState<SessionState | null>(null);
   const [remainingTime, setRemainingTime] = useState(20);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [showFullQuestion, setShowFullQuestion] = useState(false);
   const [lastPoints, setLastPoints] = useState<number | null>(null);
   const [lastCorrect, setLastCorrect] = useState<boolean | null>(null);
   const [flash, setFlash] = useState<"correct" | "wrong" | null>(null);
@@ -150,6 +153,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const qType = q?.type || "kuis_live";
   const myPlayerInfo = state?.playersList.find((p) => p.id === playerId);
   const rankedPlayers = useMemo(() => [...(state?.playersList || [])].sort((a, b) => b.score - a.score), [state?.playersList]);
+  const remainingRankedPlayers = rankedPlayers.length >= 3 ? rankedPlayers.slice(3) : rankedPlayers;
   const myRank = rankedPlayers.findIndex((p) => p.id === playerId) + 1;
 
   const returnFromGame = () => {
@@ -157,6 +161,11 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
     window.close();
     window.setTimeout(() => { if (!window.closed) setCloseFallback(true); }, 250);
   };
+
+  async function confirmExitGame() {
+    const accepted = await confirm({ title: "Keluar dari kuis?", description: "Anda akan meninggalkan permainan yang sedang berlangsung.", confirmLabel: "Keluar", variant: "danger" });
+    if (accepted) returnFromGame();
+  }
 
   const revealCorrectText = useMemo(() => {
     if (!q) return "";
@@ -176,21 +185,25 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const rights = Array.from(new Set((q?.pairs||[]).map((p:any)=>p.right)));
 
   return (
-    <div className={`workbook-live flex min-h-screen w-full max-w-[1200px] select-none flex-col bg-paper transition-all ${flash === "correct" ? "bg-emerald-900/40 ring-4 ring-emerald-400/60" : ""} ${flash === "wrong" ? "animate-[shake_.35s_ease]" : ""}`}>
-      <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white"><Gamepad2 className="h-4 w-4" /></div>
-          <div>
-            <p className="text-xs font-bold text-white leading-tight truncate max-w-[180px]">{playerName}</p>
-            <p className="text-[10px] text-slate-400">PIN: {state.pin}</p>
+    <div className={`workbook-live flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none select-none flex-col overflow-hidden bg-paper transition-all ${flash === "correct" ? "bg-emerald-900/40 ring-4 ring-emerald-400/60" : ""} ${flash === "wrong" ? "animate-[shake_.35s_ease]" : ""}`}>
+      <header className="flex h-14 min-h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-2.5 backdrop-blur sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <div aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white"><Gamepad2 className="h-4 w-4" /></div>
+          <div className="min-w-0">
+            <p className="max-w-[min(38vw,240px)] truncate text-sm font-bold leading-tight text-white">{playerName}</p>
+            <p className="text-sm leading-tight text-slate-300">PIN: {state.pin}</p>
           </div>
         </div>
-        {myPlayerInfo && (<div className="flex items-center gap-2"><span className="rounded-full bg-slate-800 px-2.5 py-1 text-xs font-mono font-bold text-amber-400 border border-slate-700">{myPlayerInfo.score} pt</span>{myRank > 0 && <span className="rounded-full bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-300">#{myRank}</span>}</div>)}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {myPlayerInfo && <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-bold tabular-nums text-amber-300 sm:px-2.5">{myPlayerInfo.score} pt</span>}
+          {myRank > 0 && <span aria-label={`Peringkat ${myRank}`} className="rounded-full border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-bold text-white">#{myRank}</span>}
+          <button type="button" onClick={() => void confirmExitGame()} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-slate-600 px-2 text-sm font-bold text-white hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:px-3" aria-label="Keluar dari kuis" title="Keluar dari kuis"><LogOut aria-hidden="true" className="h-4 w-4" /><span className="hidden sm:inline">Keluar</span></button>
+        </div>
       </header>
 
-      <main className="flex-1 flex flex-col p-4 sm:p-6 lg:p-8">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3">
         {state.status === "lobby" && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-5 animate-[fadeIn_.4s_ease] min-h-[60vh]">
+          <div className="flex h-full min-h-0 flex-col items-center justify-center space-y-4 overflow-auto p-3 text-center animate-[fadeIn_.4s_ease] sm:space-y-5 sm:p-6">
             <div className="h-24 w-24 rounded-3xl bg-emerald-600/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-300 animate-pulse shadow-[0_0_40px_rgba(16,185,129,.25)]"><Gamepad2 className="h-12 w-12" /></div>
             <div><h1 className="text-3xl font-black text-white">Kamu Sudah Masuk!</h1><p className="text-sm text-slate-300 mt-2 leading-relaxed">Tunggu sebentar ya, <strong className="text-white">{playerName}</strong>. Host akan segera memulai.</p></div>
             <div className="w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900/70 p-4 text-xs text-slate-300">Kuis: <span className="font-bold text-emerald-400">{state.templateTitle}</span><br/>Peserta: <span className="font-bold text-white">{state.playersList.length} orang</span></div>
@@ -198,22 +211,39 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
         )}
 
         {state.status === "question" && q && (
-          <div className="flex-1 flex flex-col py-2 space-y-3">
-            <div className="flex items-center justify-between text-xs text-slate-300 px-1"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span role="timer" aria-label={`Sisa waktu ${remainingTime} detik`} className={`font-semibold ${remainingTime <= 5 ? "text-red-400" : "text-emerald-400"}`}>{remainingTime}s</span></div>
-            <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3 text-sm text-white font-semibold leading-relaxed">{q.imageUrl && <img src={String(q.imageUrl)} alt="Gambar soal" className="mb-3 max-h-[42vh] w-full rounded-lg object-contain" />}<div className="flex items-start justify-between gap-3"><span>{q.question || q.prompt}</span>{q.audioText && <button type="button" aria-label="Putar audio soal" onClick={() => { if ("speechSynthesis" in window) { window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(String(q.audioText)); utterance.lang = "en-US"; window.speechSynthesis.speak(utterance); } }} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/40 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-400/10"><Volume2 className="h-4 w-4" />Dengarkan</button>}</div>{q.sentence ? <div className="mt-2 text-emerald-300">{q.sentence}</div> : null}{q.hint ? <div className="mt-1 text-xs text-slate-400">Petunjuk: {q.hint}</div> : null}</div>
+          <div className="grid h-full min-h-0 grid-rows-[minmax(144px,30%)_minmax(0,1fr)] gap-2">
+            <section aria-label="Soal dan waktu" className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5">
+              <div className="px-1">
+                <div className="flex h-8 items-center justify-between gap-3 text-base font-bold text-slate-200 sm:text-lg"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span role="timer" aria-label={`Sisa waktu ${remainingTime} detik`} className={`tabular-nums text-2xl font-black sm:text-3xl ${remainingTime <= 5 ? "animate-pulse text-red-400 motion-reduce:animate-none" : "text-emerald-300"}`}>{remainingTime}s</span></div>
+                <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-slate-700"><div className={`h-full rounded-full transition-[width] duration-200 ${remainingTime <= 5 ? "bg-red-400" : "bg-emerald-400"}`} style={{ width: `${Math.max(0, Math.min(100, (remainingTime / (state.timeLimitSec || 20)) * 100))}%` }} /></div>
+              </div>
+              <div className="flex min-h-0 items-center justify-center gap-2 overflow-hidden rounded-xl border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-center text-white">
+                {q.imageUrl && <img src={String(q.imageUrl)} alt="Ilustrasi soal" className="max-h-[7dvh] max-w-[22%] shrink-0 rounded-lg object-contain sm:max-h-[10dvh]" />}
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-3 text-[clamp(1.25rem,3vw,2.5rem)] font-extrabold leading-tight">{q.question || q.prompt}</p>
+                  {q.sentence && <p className="mt-0.5 line-clamp-1 text-sm font-semibold text-emerald-200 sm:text-base">{q.sentence}</p>}
+                  {q.hint && <p className="line-clamp-1 text-xs text-slate-300 sm:text-sm">Petunjuk: {q.hint}</p>}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {q.audioText && <button type="button" aria-label="Putar audio soal" onClick={() => { if ("speechSynthesis" in window) { window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(String(q.audioText)); utterance.lang = "en-US"; window.speechSynthesis.speak(utterance); } }} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-emerald-400/40 text-emerald-200 hover:bg-emerald-400/10"><Volume2 className="h-5 w-5" /></button>}
+                  <button type="button" onClick={() => setShowFullQuestion(true)} className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-bold text-emerald-200 underline underline-offset-2 hover:text-white">Baca soal</button>
+                </div>
+              </div>
+            </section>
 
             {!hasSubmitted ? (
-              <div className="flex-1 flex flex-col gap-2">
+              <div className="flex min-h-0 flex-col gap-2">
                 {isChoice && (
-                  <div className="grid grid-cols-2 gap-3 flex-1 min-h-[260px]">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-4 gap-2 landscape:grid-cols-2 landscape:grid-rows-2 md:grid-cols-2 md:grid-rows-2 md:gap-3">
                     {(q.options||[]).slice(0,4).map((opt:string, idx:number) => {
                       if (opt == null) return null;
                       const btn = SHAPES[idx];
                       const active = isMulti ? selectedOptions.includes(idx) : selectedOption===idx;
+                      const isLongAnswer = String(opt).length > 40;
                       return (
-                        <button key={idx} type="button" onClick={() => { if(isMulti){ setSelectedOptions(s=> s.includes(idx)? s.filter(x=>x!==idx): [...s,idx]); } else { setSelectedOption(idx); } }} className={`${btn.bg} ${active?"ring-4 ring-white/70":""} flex min-h-[120px] flex-col items-center justify-center rounded-2xl p-2 text-white shadow-lg transition`}>
-                          <span className="text-4xl font-black mb-1 drop-shadow-md">{btn.symbol}</span>
-                          <span className="text-[11px] font-bold text-center leading-snug line-clamp-3">{opt || `Opsi ${idx+1}`}</span>
+                        <button key={idx} type="button" onClick={() => { if(isMulti){ setSelectedOptions(s=> s.includes(idx)? s.filter(x=>x!==idx): [...s,idx]); } else { setSelectedOption(idx); } }} className={`${btn.bg} ${active?"ring-4 ring-white/80":""} flex min-h-0 min-w-0 items-center justify-start gap-3 rounded-xl p-2.5 text-white shadow-lg transition focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-white landscape:flex-col landscape:justify-center landscape:gap-1 md:flex-col md:justify-center md:gap-1 md:rounded-2xl md:p-3`}>
+                          <btn.Icon aria-hidden="true" className="h-9 w-9 shrink-0 stroke-[3] text-white sm:h-10 sm:w-10 landscape:h-10 landscape:w-10 md:h-[clamp(2.5rem,7vh,4.5rem)] md:w-[clamp(2.5rem,7vh,4.5rem)]" />
+                          <span className={`line-clamp-3 min-w-0 text-left font-extrabold leading-tight landscape:text-center md:text-center ${isLongAnswer ? "text-[clamp(1.125rem,2vw,1.5rem)]" : "text-[clamp(1.25rem,2.5vw,2.75rem)]"}`}>{opt || `Opsi ${idx+1}`}</span>
                         </button>
                       );
                     })}
@@ -253,19 +283,19 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
                   else if (qType === "pasangkan_kata") submit({ pairs: lefts.map((l:string)=>({left:l,right:pairSel[l]||""})) });
                   else if (qType === "susun_kalimat") submit({ words: wordOrder, textAnswer: wordOrder.join(" ") });
                   else submit({ textAnswer });
-                }} className="mt-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#14532D] px-4 py-3 text-sm font-extrabold text-white disabled:opacity-40 min-h-[48px]"><Send className="h-4 w-4"/>Kirim Jawaban</button>
+                }} className="inline-flex h-12 min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#14532D] px-4 text-sm font-extrabold text-white disabled:opacity-40"><Send className="h-4 w-4"/>Kirim Jawaban</button>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-4 rounded-2xl bg-slate-900/80 border border-slate-700">
-                <div className="h-16 w-16 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400"><CheckCircle2 className="h-8 w-8" /></div>
-                <div><h3 className="text-xl font-bold text-white">Jawaban Terkirim!</h3><p className="text-xs text-slate-400 mt-1">Menunggu host membuka jawaban...</p></div>
+              <div className="flex min-h-0 flex-col items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-slate-900/80 p-3 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400"><CheckCircle2 className="h-6 w-6" /></div>
+                <div><h3 className="text-lg font-bold text-white">Jawaban Terkirim!</h3><p className="text-sm text-slate-300">Menunggu host membuka jawaban...</p></div>
               </div>
             )}
           </div>
         )}
 
         {state.status === "reveal" && q && (
-          <div className="flex-1 flex flex-col justify-center text-center p-4 space-y-5 animate-[fadeIn_.3s_ease]">
+          <div className="flex min-h-0 flex-1 flex-col justify-center space-y-3 overflow-auto p-3 text-center animate-[fadeIn_.3s_ease] sm:space-y-5 sm:p-4">
             {lastCorrect == null ? (
               <div className="rounded-3xl bg-slate-900 border border-slate-700 p-8 space-y-3"><Clock className="h-12 w-12 text-slate-400 mx-auto" /><h3 className="text-xl font-bold text-white">Waktu Habis</h3><p className="text-xs text-slate-400">Kamu tidak sempat menjawab.</p></div>
             ) : lastCorrect ? (
@@ -280,26 +310,50 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
         )}
 
         {state.status === "podium" && (
-          <div className="relative isolate flex-1 overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_top,#28523d_0%,#173627_42%,#10251c_100%)] px-4 py-8 text-center text-white sm:px-8 sm:py-10 animate-[fadeIn_.4s_ease]">
+          <div className="surface-dark relative isolate my-auto flex max-h-full w-full flex-col overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_top,#28523d_0%,#173627_42%,#10251c_100%)] px-3 py-2 text-center sm:px-6 sm:py-3 animate-[fadeIn_.4s_ease]">
             <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-amber-200/10" />
-            <div className="relative mx-auto max-w-3xl space-y-6">
-              <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl border border-amber-200/30 bg-amber-300/15 text-amber-200 shadow-lg sm:h-20 sm:w-20"><Trophy className="h-9 w-9 sm:h-11 sm:w-11" /></div>
-              <div><p className="text-xs font-bold uppercase tracking-[.18em] text-amber-200">Kuis selesai</p><h2 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Kerja bagus, {playerName}!</h2><p className="mt-2 text-sm text-white/75">Inilah peringkat akhir untuk {state.templateTitle}.</p></div>
-              <div className="grid gap-3 text-left sm:grid-cols-[minmax(0,.85fr)_minmax(0,1.15fr)]">
-                <section className="rounded-2xl border border-white/10 bg-white/[.07] p-5 sm:p-6"><div className="flex items-center gap-2 text-sm font-bold text-amber-100"><Crown className="h-4 w-4" />Pencapaianmu</div><p className="mt-4 font-display text-4xl font-bold text-amber-200">#{myRank || "—"}</p><p className="mt-1 text-sm text-white/75">{myPlayerInfo?.score || 0} poin</p><div className="mt-4 h-px bg-white/10" /><p className="mt-3 text-xs leading-5 text-white/70">Skor dihitung dari ketepatan dan kecepatan jawaban.</p></section>
-                <section aria-label="Leaderboard akhir" className="rounded-2xl border border-white/10 bg-[#0d1d17]/55 p-4 sm:p-5"><h3 className="flex items-center gap-2 text-sm font-bold text-white"><Medal className="h-4 w-4 text-amber-200" />Peringkat peserta</h3>{rankedPlayers.length ? <ol className="mt-3 space-y-2">{rankedPlayers.slice(0, 5).map((player, index) => <li key={player.id} className={`flex min-h-12 items-center gap-3 rounded-xl px-3 py-2 ${player.id === playerId ? "bg-amber-200/15 ring-1 ring-amber-200/35" : "bg-white/[.05]"}`}><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-black ${index === 0 ? "bg-amber-300 text-[#38260a]" : index === 1 ? "bg-slate-200 text-slate-800" : index === 2 ? "bg-orange-300 text-orange-950" : "bg-white/10 text-white/75"}`}>{index + 1}</span><span className="min-w-0 flex-1 truncate text-sm font-semibold">{player.name}{player.id === playerId && <span className="ml-1 text-xs text-amber-200">(kamu)</span>}</span><span className="shrink-0 text-sm font-bold tabular-nums text-amber-100">{player.score} pt</span></li>)}</ol> : <p className="mt-3 text-sm text-white/70">Belum ada skor peserta.</p>}</section>
+            <div className="relative mx-auto w-full max-w-4xl space-y-2">
+              <header className="flex shrink-0 items-center justify-center gap-2 text-left">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-amber-200/30 bg-amber-300/15 text-amber-200 sm:h-11 sm:w-11"><Trophy className="h-6 w-6" /></div>
+                <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[.14em] text-amber-200">Kuis selesai</p><h2 className="truncate font-display text-xl font-bold leading-tight sm:text-2xl">Kerja bagus, {playerName}!</h2><p className="truncate text-xs sm:text-sm"><span className="surface-dark-muted">Peringkat akhir · {state.templateTitle}</span></p></div>
+              </header>
+
+              {rankedPlayers.length >= 3 && <div aria-label="Podium tiga peserta teratas" className="grid h-[clamp(108px,19dvh,156px)] shrink-0 grid-cols-3 items-end gap-2 border-b border-white/15 px-1 pb-1">
+                {[{ player: rankedPlayers[1], rank: 2, medal: "bg-[#d7dde0]", height: "h-12" }, { player: rankedPlayers[0], rank: 1, medal: "bg-[#f3c969]", height: "h-16" }, { player: rankedPlayers[2], rank: 3, medal: "bg-[#bd7048]", height: "h-10" }].map(({ player, rank, medal, height }) => <div key={player.id} className={`flex min-w-0 flex-col items-center justify-end rounded-t-xl border border-white/10 px-1 pt-1 ${player.id === playerId ? "ring-2 ring-white" : ""}`}>
+                  <span title={player.name} className="line-clamp-2 max-w-full break-words text-[11px] font-extrabold leading-tight sm:text-sm">{player.name}{player.id === playerId ? " (kamu)" : ""}</span><span className="text-xs font-bold tabular-nums">{player.score} pt</span>
+                  <span className={`mt-1 grid w-full place-items-center rounded-t-lg ${height} ${medal} text-sm font-black sm:text-base`}><span className="surface-medal-ink">#{rank}</span></span>
+                </div>)}
+              </div>}
+
+              <div className="grid grid-cols-[minmax(0,.72fr)_minmax(0,1.28fr)] gap-2 text-left">
+                <section className="flex flex-col justify-center rounded-xl border border-white/15 bg-white/[.07] p-2 sm:p-3"><div className="flex items-center gap-1.5 text-xs font-bold sm:text-sm"><Crown aria-hidden="true" className="h-4 w-4 shrink-0 text-amber-200" />Pencapaianmu</div><p className="mt-1 font-display text-3xl font-bold leading-none text-amber-200">#{myRank || "—"}</p><p className="text-sm font-bold tabular-nums">{myPlayerInfo?.score || 0} poin</p><p className="surface-dark-muted mt-1 hidden text-xs leading-snug sm:block">Skor dihitung dari ketepatan dan kecepatan.</p></section>
+                <section aria-label="Leaderboard akhir" className="flex flex-col rounded-xl border border-white/15 bg-[#0d1d17]/70 p-2 sm:p-3"><h3 className="flex shrink-0 items-center gap-1.5 text-sm font-bold"><Medal aria-hidden="true" className="h-4 w-4 text-amber-200" />Peringkat pemain</h3>{remainingRankedPlayers.length ? <ol className="mt-1 max-h-[28dvh] space-y-1 overflow-y-auto pr-1">{remainingRankedPlayers.map((player, index) => { const rank = rankedPlayers.length >= 3 ? index + 4 : index + 1; return <li key={player.id} className={`flex min-h-9 items-center gap-2 rounded-lg border px-2 py-1 ${player.id === playerId ? "border-amber-200/80 bg-amber-200/15 ring-1 ring-amber-100/70" : "border-transparent bg-white/[.05]"}`}><span className="surface-dark-muted w-7 shrink-0 font-mono text-xs font-bold">#{rank}</span><span title={player.name} className="min-w-0 flex-1 truncate text-sm font-semibold">{player.name}{player.id === playerId && <span className="surface-dark-muted ml-1 text-xs">(kamu)</span>}</span><span className="shrink-0 text-xs font-bold tabular-nums sm:text-sm">{player.score} pt</span></li>; })}</ol> : rankedPlayers.length ? <p className="surface-dark-muted mt-2 text-sm">Semua peserta sudah tampil di podium.</p> : <p className="surface-dark-muted mt-2 text-sm">Belum ada skor peserta.</p>}</section>
               </div>
-              {saveHistory && scoreHistoryStatus !== "idle" && <div><p role="status" className={`text-sm font-semibold ${scoreHistoryStatus === "error" ? "text-amber-100" : "text-emerald-100"}`}>{scoreHistoryStatus === "saving" ? "Menyimpan skor ke Riwayat Kuis…" : scoreHistoryStatus === "saved" ? "Skor tersimpan di Riwayat Kuis akun Anda." : "Skor belum tersimpan. Periksa koneksi lalu coba lagi."}</p>{scoreHistoryStatus === "error" && <button type="button" onClick={() => { savedLiveScoreRef.current = null; setScoreHistoryAttempt((attempt) => attempt + 1); }} className="mt-3 inline-flex min-h-11 items-center rounded-lg border border-white/40 px-4 text-sm font-bold text-white hover:bg-white/10">Coba simpan lagi</button>}</div>}
-              {closeFallback && <p role="status" className="rounded-xl border border-amber-200/25 bg-amber-100/10 px-4 py-3 text-sm text-amber-50">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}
-              <button type="button" onClick={returnFromGame} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#c24a31] px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-[#a83d2a]  focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-100">{scanEntry ? "Selesai · tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button>
+
+              {saveHistory && scoreHistoryStatus !== "idle" && <div className="shrink-0"><p role="status" className={`truncate text-xs font-semibold ${scoreHistoryStatus === "error" ? "text-amber-100" : "text-emerald-100"}`}>{scoreHistoryStatus === "saving" ? "Menyimpan skor ke Riwayat Kuis…" : scoreHistoryStatus === "saved" ? "Skor tersimpan di Riwayat Kuis akun Anda." : "Skor belum tersimpan. Periksa koneksi lalu coba lagi."}</p>{scoreHistoryStatus === "error" && <button type="button" onClick={() => { savedLiveScoreRef.current = null; setScoreHistoryAttempt((attempt) => attempt + 1); }} className="mt-1 inline-flex min-h-11 items-center rounded-lg border border-white/40 px-3 text-sm font-bold hover:bg-white/10">Coba simpan lagi</button>}</div>}
+              {closeFallback && <p role="status" className="shrink-0 rounded-lg border border-amber-200/25 bg-amber-100/10 px-3 py-1.5 text-xs">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}
+              <button type="button" onClick={returnFromGame} className="inline-flex h-11 min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#c24a31] px-5 text-sm font-bold shadow-lg transition hover:bg-[#a83d2a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-100">{scanEntry ? "Selesai · tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button>
             </div>
           </div>
         )}
 
         {state.status === "closed" && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-4"><h2 className="text-xl font-bold text-white">Sesi Kuis Ditutup</h2><p className="text-sm text-slate-300">Pengajar telah menutup sesi ini.</p>{closeFallback && <p role="status" className="text-sm text-amber-100">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}<button type="button" onClick={returnFromGame} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-500">{scanEntry ? "Tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button></div>
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center space-y-4 overflow-auto p-3 text-center"><h2 className="text-xl font-bold text-white">Sesi Kuis Ditutup</h2><p className="text-sm text-slate-300">Pengajar telah menutup sesi ini.</p>{closeFallback && <p role="status" className="text-sm text-amber-100">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}<button type="button" onClick={returnFromGame} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-500">{scanEntry ? "Tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button></div>
         )}
       </main>
+
+      <div aria-live="polite" className="flex h-12 min-h-12 shrink-0 items-center justify-center border-t border-slate-700 bg-slate-950/90 px-3 text-center text-sm font-semibold text-slate-200">
+        {state.status === "question" ? (hasSubmitted ? "Jawaban terkirim · Menunggu host" : remainingTime === 0 ? "Waktu menjawab habis" : "Pilih jawaban sebelum waktu habis") : state.status === "lobby" ? "Menunggu host memulai kuis" : state.status === "reveal" ? "Menunggu host melanjutkan" : state.status === "closed" ? "Sesi kuis ditutup" : "Kuis selesai"}
+      </div>
+
+      {showFullQuestion && q && <div className="fixed inset-0 z-[110] grid place-items-center bg-[#10251c]/80 p-4" role="presentation" onKeyDown={(event) => { if (event.key === "Escape") setShowFullQuestion(false); }} onMouseDown={(event) => { if (event.target === event.currentTarget) setShowFullQuestion(false); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="full-question-title" className="max-h-[85dvh] w-full max-w-2xl overflow-auto rounded-2xl border border-[#d2c5ad] bg-[#fdf9f0] p-5 text-[#20251f] shadow-2xl sm:p-7">
+          <div className="flex items-start justify-between gap-4"><h2 id="full-question-title" className="text-xl font-extrabold leading-tight sm:text-2xl">Soal lengkap</h2><button type="button" autoFocus onClick={() => setShowFullQuestion(false)} aria-label="Tutup soal lengkap" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#244b3a] hover:bg-[#e6eadf] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ba472f]"><X aria-hidden="true" className="h-5 w-5" /></button></div>
+          <p className="mt-4 whitespace-pre-wrap break-words text-lg leading-relaxed">{q.question || q.prompt}</p>
+          {q.sentence && <p className="mt-3 whitespace-pre-wrap break-words text-base leading-relaxed">{q.sentence}</p>}
+          {q.hint && <p className="mt-3 text-sm text-[#625f54]">Petunjuk: {q.hint}</p>}
+        </section>
+      </div>}
 
       <style jsx global>{`
         @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }

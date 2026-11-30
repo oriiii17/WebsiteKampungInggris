@@ -631,6 +631,10 @@ select:not([multiple]) { appearance: none; padding-right: 2.75rem !important; ba
 .workbook-live [class*="bg-emerald-950"] { background-color: var(--forest-soft) !important; }
 .workbook-live [class*="border-emerald-"] { border-color: var(--forest) !important; }
 .workbook-live input, .workbook-live select { color: var(--ink) !important; background-color: var(--paper-light) !important; border-color: var(--rule-strong) !important; }
+.workbook-live .surface-dark { --on-dark: #fdf9f0; --on-dark-muted: #d7dfd7; color: var(--on-dark) !important; }
+.workbook-live .surface-dark :is(h1, h2, h3, h4, p, span, label, li, strong, button) { color: var(--on-dark) !important; }
+.workbook-live .surface-dark .surface-dark-muted { color: var(--on-dark-muted) !important; }
+.workbook-live .surface-dark .surface-medal-ink { color: #121212 !important; }
 .workbook-host { color: var(--ink); background: var(--paper); background-image: none; }
 .workbook-host header { background: var(--paper-light) !important; border-color: var(--rule) !important; }
 .workbook-host [class*="bg-slate-"] { background-color: var(--paper-light) !important; }
