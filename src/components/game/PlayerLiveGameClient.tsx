@@ -29,6 +29,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const [scoreHistoryStatus, setScoreHistoryStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [scoreHistoryAttempt, setScoreHistoryAttempt] = useState(0);
   const [state, setState] = useState<SessionState | null>(null);
+  const [remainingTime, setRemainingTime] = useState(20);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [lastPoints, setLastPoints] = useState<number | null>(null);
   const [lastCorrect, setLastCorrect] = useState<boolean | null>(null);
@@ -88,6 +89,15 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
     };
     return () => evtSource.close();
   }, [pin]);
+
+  useEffect(() => {
+    if (!state || state.status !== "question") return;
+    const limit = state.timeLimitSec || 20;
+    const tick = () => setRemainingTime(Math.max(0, Math.ceil(limit - (Date.now() - state.questionStartedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [state?.status, state?.questionStartedAt, state?.timeLimitSec]);
 
   useEffect(() => {
     if (!state || state.status !== "reveal" || !state.currentQuestion) return;
@@ -189,7 +199,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
 
         {state.status === "question" && q && (
           <div className="flex-1 flex flex-col py-2 space-y-3">
-            <div className="flex items-center justify-between text-xs text-slate-300 px-1"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span className="font-semibold text-emerald-400">{Math.max(1, state.timeLimitSec || 20)}s</span></div>
+            <div className="flex items-center justify-between text-xs text-slate-300 px-1"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span role="timer" aria-label={`Sisa waktu ${remainingTime} detik`} className={`font-semibold ${remainingTime <= 5 ? "text-red-400" : "text-emerald-400"}`}>{remainingTime}s</span></div>
             <div className="rounded-xl border border-slate-700 bg-slate-900/80 p-3 text-sm text-white font-semibold leading-relaxed">{q.imageUrl && <img src={String(q.imageUrl)} alt="Gambar soal" className="mb-3 max-h-[42vh] w-full rounded-lg object-contain" />}<div className="flex items-start justify-between gap-3"><span>{q.question || q.prompt}</span>{q.audioText && <button type="button" aria-label="Putar audio soal" onClick={() => { if ("speechSynthesis" in window) { window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(String(q.audioText)); utterance.lang = "en-US"; window.speechSynthesis.speak(utterance); } }} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/40 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-400/10"><Volume2 className="h-4 w-4" />Dengarkan</button>}</div>{q.sentence ? <div className="mt-2 text-emerald-300">{q.sentence}</div> : null}{q.hint ? <div className="mt-1 text-xs text-slate-400">Petunjuk: {q.hint}</div> : null}</div>
 
             {!hasSubmitted ? (

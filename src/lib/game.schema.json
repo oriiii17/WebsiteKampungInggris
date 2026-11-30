@@ -21,10 +21,11 @@
     "settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["hearts", "timeLimitSec", "randomizeQuestions", "randomizeOptions", "mode", "theme"],
+      "required": ["hearts", "timeLimitSec", "defaultQuestionTimeSec", "randomizeQuestions", "randomizeOptions", "mode", "theme"],
       "properties": {
         "hearts": { "type": "integer", "minimum": 1, "maximum": 10 },
         "timeLimitSec": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "defaultQuestionTimeSec": { "enum": [20, 30, 45, 60] },
         "randomizeQuestions": { "type": "boolean" },
         "randomizeOptions": { "type": "boolean" },
         "mode": { "enum": ["solo", "class", "both"] },
@@ -51,10 +52,11 @@
     },
     "item": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "prompt"],
+      "required": ["id", "prompt", "timeLimitSec"],
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 100 },
         "prompt": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "timeLimitSec": { "enum": [20, 30, 45, 60] },
         "imageUrl": { "type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 2048 },
         "explanation": { "type": "string", "maxLength": 1000 },
     "options": { "type": "array", "minItems": 2, "maxItems": 6, "items": { "$ref": "#/definitions/optionItem" } },

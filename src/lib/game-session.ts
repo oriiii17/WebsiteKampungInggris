@@ -288,7 +288,7 @@ export function submitPlayerAnswer(
   const q = session.questions[questionIndex];
   if (!q) return { ok: false, error: "Soal tidak valid." };
   const elapsedSec = (Date.now() - session.questionStartedAt) / 1000;
-  if (elapsedSec > (q.timeLimitSec || 20) + 2) return { ok: false, error: "Waktu habis!" };
+  if (elapsedSec > (q.timeLimitSec || 20)) return { ok: false, error: "Waktu habis!" };
 
   let isCorrect = false;
   if (q.type === "kuis_live" || (q.type === "tebak_gambar" && q.options && q.options.length > 0)) {

@@ -69,9 +69,10 @@ export async function POST(request: Request) {
     const settings = value.settings;
     const validSettings = settings && Number.isInteger(settings.hearts) && settings.hearts >= 1 && settings.hearts <= 10
       && Number.isInteger(settings.timeLimitSec) && settings.timeLimitSec >= 0 && settings.timeLimitSec <= 3600
+      && [20, 30, 45, 60].includes(settings.defaultQuestionTimeSec)
       && ["solo", "class", "both"].includes(settings.mode) && ["forest", "tomato", "saffron", "ocean"].includes(settings.theme)
       && typeof settings.randomizeQuestions === "boolean" && typeof settings.randomizeOptions === "boolean";
-    const validItems = Array.isArray(value.items) && value.items.length <= 200 && value.items.every((item: unknown) => item && typeof item === "object" && !Array.isArray(item));
+    const validItems = Array.isArray(value.items) && value.items.length <= 200 && value.items.every((item: unknown) => item && typeof item === "object" && !Array.isArray(item) && [20, 30, 45, 60].includes((item as Record<string, unknown>).timeLimitSec as number));
     if (!validTemplate || !["A1", "A2", "B1", "B2", "C1", "C2"].includes(value.level) || !/^[A-Z0-9]{2,4}$/.test(value.cardInitials) || typeof value.title !== "string" || value.title.length > 100 || typeof value.topic !== "string" || value.topic.length > 80 || !["id", "en", "id-en"].includes(value.language) || !validItems || !validSettings || value.status !== "draft" || !["public", "session", "independent"].includes(value.destination || "public")) {
       return NextResponse.json({ error: "Data dasar draf game tidak valid.", code: "INVALID_DRAFT" }, { status: 400 });
     }

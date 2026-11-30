@@ -15,6 +15,7 @@ export type GameTemplateId = (typeof GAME_TEMPLATES)[number]["id"];
 export type GameLevel = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 export type GameBlueprintStatus = "draft" | "published" | "session" | "independent";
 export type GameBlueprintDestination = "public" | "session" | "independent";
+export const QUESTION_TIME_OPTIONS = [20, 30, 45, 60] as const;
 
 /** Normalizes legacy display values in memory; persisted category values stay unchanged. */
 export function normalizeGameDestination(value: unknown): GameBlueprintDestination | null {
@@ -33,6 +34,7 @@ export function isPublishedIndependentGame(game: Pick<GameBlueprint, "status" | 
 export interface GameBlueprintItem {
   id: string;
   prompt: string;
+  timeLimitSec?: number;
   imageUrl?: string;
   explanation?: string;
   options?: { id: string; text: string }[];
@@ -63,6 +65,7 @@ export interface GameBlueprint {
   settings: {
     hearts: number;
     timeLimitSec: number;
+    defaultQuestionTimeSec: number;
     randomizeQuestions: boolean;
     randomizeOptions: boolean;
     mode: "solo" | "class" | "both";
@@ -92,6 +95,7 @@ export function normalizeGameBlueprint(value: unknown): GameBlueprint {
     const normalized: Record<string, any> = {
       id: String(item.id || `item-${itemIndex + 1}`),
       prompt: String(item.prompt || ""),
+      timeLimitSec: item.timeLimitSec === undefined || item.timeLimitSec === null || item.timeLimitSec === "" ? 20 : Number(item.timeLimitSec),
     };
     if (typeof item.imageUrl === "string" && /^https?:\/\//.test(item.imageUrl)) normalized.imageUrl = item.imageUrl;
     if (item.explanation !== undefined) normalized.explanation = String(item.explanation || "");
@@ -122,7 +126,7 @@ export function normalizeGameBlueprint(value: unknown): GameBlueprint {
   const initialsSource = String(game.cardInitials || game.card_initials || "").replace(/[^\p{L}\p{N}]/gu, "");
   const titleInitials = String(game.title || "Kuis").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2);
   const cardInitials = (initialsSource || titleInitials || "KU").slice(0, 4).toLocaleUpperCase("id-ID");
-  return { ...gameWithoutCover, cardInitials, status, destination, items } as GameBlueprint;
+  return { ...gameWithoutCover, cardInitials, status, destination, settings: { ...game.settings, hearts: Number(game.settings?.hearts ?? 3), timeLimitSec: Number(game.settings?.timeLimitSec ?? 0), defaultQuestionTimeSec: Number(game.settings?.defaultQuestionTimeSec ?? 20), randomizeQuestions: Boolean(game.settings?.randomizeQuestions), randomizeOptions: Boolean(game.settings?.randomizeOptions), mode: game.settings?.mode || "both", theme: game.settings?.theme || "forest" }, items } as GameBlueprint;
 }
 
 const validator = new Ajv({ allErrors: true, jsonPointers: true }).compile(schema);
@@ -194,6 +198,7 @@ export function getGameBlueprintPublishIssue(game: GameBlueprint): GameBlueprint
     }
   }
   if (!Number.isInteger(game.settings?.hearts) || game.settings.hearts < 1 || game.settings.hearts > 10) return { step: 2, field: "settings", message: "Jumlah nyawa harus antara 1 dan 10." };
+  if (!QUESTION_TIME_OPTIONS.includes(game.settings?.defaultQuestionTimeSec as (typeof QUESTION_TIME_OPTIONS)[number])) return { step: 2, field: "settings", message: "Waktu bawaan soal baru harus 20, 30, 45, atau 60 detik." };
   if (!Number.isInteger(game.settings?.timeLimitSec) || game.settings.timeLimitSec < 0 || game.settings.timeLimitSec > 3600) return { step: 2, field: "settings", message: "Batas waktu harus antara 0 dan 3.600 detik." };
   const validation = validateGameBlueprint(game);
   if (!validation.valid) {
@@ -205,7 +210,7 @@ export function getGameBlueprintPublishIssue(game: GameBlueprint): GameBlueprint
 }
 
 export function createEmptyBlueprint(template: GameTemplateId, now = new Date().toISOString()): GameBlueprint {
-  const starterItem: GameBlueprintItem = { id: `item-${Date.now()}`, prompt: "" };
+  const starterItem: GameBlueprintItem = { id: `item-${Date.now()}`, prompt: "", timeLimitSec: 20 };
   if (template === "multiple-choice-quiz" || template === "listen-and-choose") {
     Object.assign(starterItem, {
       ...(template === "listen-and-choose" ? { audioText: "" } : {}),
@@ -232,7 +237,7 @@ export function createEmptyBlueprint(template: GameTemplateId, now = new Date().
     status: "draft",
     createdAt: now,
     updatedAt: now,
-    settings: { hearts: 3, timeLimitSec: 0, randomizeQuestions: false, randomizeOptions: false, mode: "both", theme: "forest" },
+    settings: { hearts: 3, timeLimitSec: 0, defaultQuestionTimeSec: 20, randomizeQuestions: false, randomizeOptions: false, mode: "both", theme: "forest" },
     items: [starterItem],
   };
 }
