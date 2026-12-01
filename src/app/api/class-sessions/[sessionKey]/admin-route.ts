@@ -17,7 +17,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (error || !row) return NextResponse.json({ error: "Sesi tidak ditemukan." }, { status: 404 });
     const [{ data: attendees }, { data: guests }, { data: gameLinks }] = await Promise.all([
       supabase.from("class_session_attendance").select("id,participant_name,participant_type,attended_at").eq("session_id", id).order("attended_at", { ascending: true }),
-      supabase.from("class_session_guests").select("id,full_name,whatsapp,status,registered_at").eq("session_id", id).order("registered_at", { ascending: false }),
+      supabase.from("class_session_guests").select("id,full_name,whatsapp,status,registered_at,participant_type,user_id,participant_key").eq("session_id", id).order("registered_at", { ascending: false }),
       supabase.from("class_session_games").select("game_id,live_pin,live_status").eq("session_id", id),
     ]);
     const gameIds = (gameLinks || []).map((link) => link.game_id);

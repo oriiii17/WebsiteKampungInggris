@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail } from "lucide-react";
 import CommunityIllustrationPanel from "@/components/CommunityIllustrationPanel";
@@ -11,6 +11,11 @@ export default function LupaPasswordPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const emailFromLogin = new URLSearchParams(window.location.search).get("email");
+    if (emailFromLogin) setEmail(emailFromLogin);
+  }, []);
 
   async function sendResetLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

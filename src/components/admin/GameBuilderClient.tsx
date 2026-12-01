@@ -28,6 +28,8 @@ function comparableGame(game: GameBlueprint) {
   return JSON.stringify(stable);
 }
 
+type QuestionImageDraft = { file?: File; previewUrl?: string; rotation: number; busy: boolean; error: string };
+
 function QuestionListOption({ item, index, selected, last, onSelect, onMove, onDragStart, onDrop }: {
   item: GameBlueprintItem;
   index: number;
@@ -112,25 +114,28 @@ function GamePreview({ game, item, viewport }: { game: GameBlueprint; item: Game
     </div><p className="border-t border-[#d2c5ad] px-4 py-3 text-xs leading-5 text-[#625f54]">Pratinjau ini dapat dicoba langsung; simpan perubahan sebelum dibagikan.</p></section>;
 }
 
-function ItemEditor({ item, template, onChange, onSpeak, confirmDelete, promptError = false }: {
+function ItemEditor({ item, template, onChange, onImageUrlChange, onSpeak, confirmDelete, imageDraftKey, imageDraft, onImageDraftChange, promptError = false }: {
   item: GameBlueprintItem;
   template: GameTemplateId;
   onChange: (value: GameBlueprintItem) => void;
+  onImageUrlChange: (url: string | undefined) => void;
   onSpeak: (text: string) => void;
   confirmDelete: (description: string) => Promise<boolean>;
+  imageDraftKey: string;
+  imageDraft?: QuestionImageDraft;
+  onImageDraftChange: (itemId: string, value: QuestionImageDraft | null) => void;
   promptError?: boolean;
 }) {
   const edit = (key: keyof GameBlueprintItem, value: unknown) => onChange({ ...item, [key]: value });
-  const [imageBusy, setImageBusy] = useState(false);
-  const [imageError, setImageError] = useState("");
-  const [pendingImage, setPendingImage] = useState<File | null>(null);
-  const [pendingImageUrl, setPendingImageUrl] = useState("");
-  const [imageRotation, setImageRotation] = useState(0);
-  useEffect(() => () => { if (pendingImageUrl) URL.revokeObjectURL(pendingImageUrl); }, [pendingImageUrl]);
+  const pendingImage = imageDraft?.file || null;
+  const pendingImageUrl = imageDraft?.previewUrl || "";
+  const imageRotation = imageDraft?.rotation || 0;
+  const imageBusy = imageDraft?.busy || false;
+  const imageError = imageDraft?.error || "";
+  const updateImageDraft = (patch: Partial<QuestionImageDraft>) => onImageDraftChange(imageDraftKey, { rotation: 0, busy: false, error: "", ...imageDraft, ...patch });
   const uploadImage = async (source: File, rotation = 0): Promise<boolean> => {
-    setImageError("");
-    if (!["image/jpeg", "image/png", "image/webp"].includes(source.type) || source.size > 2 * 1024 * 1024) { setImageError("Pilih JPG, PNG, atau WebP maksimal 2 MB."); return false; }
-    setImageBusy(true);
+    updateImageDraft({ error: "", busy: true });
+    if (!["image/jpeg", "image/png", "image/webp"].includes(source.type) || source.size > 2 * 1024 * 1024) { updateImageDraft({ busy: false, error: "Pilih JPG, PNG, atau WebP maksimal 2 MB." }); return false; }
     try {
       const bitmap = await createImageBitmap(source);
       const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
@@ -152,26 +157,22 @@ function ItemEditor({ item, template, onChange, onSpeak, confirmDelete, promptEr
       const response = await fetch("/api/admin/game-images", { method: "POST", body: form });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Gambar belum dapat disimpan.");
-      edit("imageUrl", result.url);
-      setPendingImage(null); setPendingImageUrl(""); setImageRotation(0);
+      onImageUrlChange(result.url);
+      onImageDraftChange(imageDraftKey, null);
       return true;
-    } catch (error) { setImageError(error instanceof Error ? error.message : "Gambar belum dapat disimpan."); return false; }
-    finally { setImageBusy(false); }
+    } catch (error) { updateImageDraft({ error: error instanceof Error ? error.message : "Gambar belum dapat disimpan.", busy: false }); return false; }
   };
   const stageImage = (source?: File) => {
     if (!source) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(source.type) || source.size > 2 * 1024 * 1024) {
-      setImageError("Pilih JPG, PNG, atau WebP maksimal 2 MB.");
+      updateImageDraft({ error: "Pilih JPG, PNG, atau WebP maksimal 2 MB." });
       return;
     }
-    setImageError("");
-    setPendingImage(source);
-    setPendingImageUrl(URL.createObjectURL(source));
-    setImageRotation(0);
+    onImageDraftChange(imageDraftKey, { file: source, previewUrl: URL.createObjectURL(source), rotation: 0, busy: false, error: "" });
   };
   const rotateStoredImage = async (degrees: number) => {
     if (!item.imageUrl) return;
-    setImageBusy(true); setImageError("");
+    updateImageDraft({ busy: true, error: "" });
     try {
       const response = await fetch(item.imageUrl, { cache: "no-store" });
       if (!response.ok) throw new Error("Gambar lama belum dapat dibuka untuk diputar.");
@@ -179,10 +180,8 @@ function ItemEditor({ item, template, onChange, onSpeak, confirmDelete, promptEr
       const type = blob.type || "image/webp";
       const extension = type === "image/jpeg" ? ".jpg" : type === "image/png" ? ".png" : ".webp";
       await uploadImage(new File([blob], `kuis${extension}`, { type }), degrees);
-      setImageBusy(false);
     } catch (error) {
-      setImageError(error instanceof Error ? error.message : "Gambar belum dapat diproses.");
-      setImageBusy(false);
+      updateImageDraft({ error: error instanceof Error ? error.message : "Gambar belum dapat diproses.", busy: false });
     }
   };
   const options = item.options || [];
@@ -194,15 +193,15 @@ function ItemEditor({ item, template, onChange, onSpeak, confirmDelete, promptEr
     </label>
     <fieldset className="space-y-2"><legend className="text-sm font-bold text-[#20251f]">Waktu menjawab</legend><div className="flex flex-wrap gap-2">{QUESTION_TIME_OPTIONS.map((seconds) => <button key={seconds} type="button" aria-pressed={(item.timeLimitSec ?? 20) === seconds} onClick={() => edit("timeLimitSec", seconds)} className={`min-h-11 min-w-[72px] rounded-lg border px-3 text-sm font-bold ${((item.timeLimitSec ?? 20) === seconds) ? "border-[#244b3a] bg-[#244b3a] text-white" : "border-[#b8aa8e] bg-white text-[#244b3a] hover:bg-[#e6eadf]"}`}>{seconds === 60 ? "1 menit" : `${seconds} detik`}</button>)}</div></fieldset>
     <div className="rounded-lg border border-[#d2c5ad] bg-white p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-bold text-[#20251f]">Gambar soal <span className="font-normal text-[#625f54]">(opsional)</span></span><div className="flex flex-wrap gap-2">{item.imageUrl && !pendingImage && <button type="button" onClick={() => edit("imageUrl", undefined)} className="min-h-11 rounded-lg border border-[#d2c5ad] px-3 text-sm font-bold text-[#943520]">Hapus gambar</button>}<label className="inline-flex min-h-11 cursor-pointer items-center rounded-lg bg-[#244b3a] px-3 text-sm font-bold text-white hover:bg-[#183b2d]">{pendingImage ? "Pilih gambar lain" : item.imageUrl ? "Ganti gambar" : "Tambah gambar"}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={imageBusy} onChange={(event) => { stageImage(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-bold text-[#20251f]">Gambar soal <span className="font-normal text-[#625f54]">(opsional)</span></span><div className="flex flex-wrap gap-2">{item.imageUrl && !pendingImage && <button type="button" onClick={() => onImageUrlChange(undefined)} className="min-h-11 rounded-lg border border-[#d2c5ad] px-3 text-sm font-bold text-[#943520]">Hapus gambar</button>}<label className="inline-flex min-h-11 cursor-pointer items-center rounded-lg bg-[#244b3a] px-3 text-sm font-bold text-white hover:bg-[#183b2d]">{pendingImage ? "Pilih gambar lain" : item.imageUrl ? "Ganti gambar" : "Tambah gambar"}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={imageBusy} onChange={(event) => { stageImage(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label></div></div>
       {imageError && <p role="alert" className="mt-2 text-sm font-semibold text-[#943520]">{imageError}</p>}
       {(pendingImageUrl || item.imageUrl) && <div className="mt-3 space-y-3">
         <img src={pendingImageUrl || item.imageUrl} alt="Pratinjau gambar soal" style={{ transform: `rotate(${pendingImage ? imageRotation : 0}deg)` }} className="max-h-64 w-full rounded-lg object-contain transition-transform" />
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={imageBusy} onClick={() => pendingImage ? setImageRotation((value) => (value + 270) % 360) : void rotateStoredImage(-90)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#d2c5ad] px-3 text-sm font-semibold text-[#244b3a] disabled:opacity-50"><RotateCcw className="h-4 w-4" />Putar kiri</button>
-          <button type="button" disabled={imageBusy} onClick={() => pendingImage ? setImageRotation((value) => (value + 90) % 360) : void rotateStoredImage(90)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#d2c5ad] px-3 text-sm font-semibold text-[#244b3a] disabled:opacity-50"><RotateCw className="h-4 w-4" />Putar kanan</button>
+          <button type="button" disabled={imageBusy} onClick={() => pendingImage ? updateImageDraft({ rotation: (imageRotation + 270) % 360 }) : void rotateStoredImage(-90)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#d2c5ad] px-3 text-sm font-semibold text-[#244b3a] disabled:opacity-50"><RotateCcw className="h-4 w-4" />Putar kiri</button>
+          <button type="button" disabled={imageBusy} onClick={() => pendingImage ? updateImageDraft({ rotation: (imageRotation + 90) % 360 }) : void rotateStoredImage(90)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#d2c5ad] px-3 text-sm font-semibold text-[#244b3a] disabled:opacity-50"><RotateCw className="h-4 w-4" />Putar kanan</button>
           {pendingImage && <button type="button" disabled={imageBusy} onClick={() => void uploadImage(pendingImage, imageRotation)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#244b3a] px-4 text-sm font-bold text-white disabled:opacity-50">{imageBusy ? <><Loader2 className="h-4 w-4 animate-spin" />Memproses…</> : <><Upload className="h-4 w-4" />Unggah gambar</>}</button>}
-          {pendingImage && <button type="button" disabled={imageBusy} onClick={() => { setPendingImage(null); setPendingImageUrl(""); setImageRotation(0); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-[#514b3e] disabled:opacity-50">Batal</button>}
+          {pendingImage && <button type="button" disabled={imageBusy} onClick={() => onImageDraftChange(imageDraftKey, null)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-[#514b3e] disabled:opacity-50">Batal</button>}
           {!pendingImage && imageBusy && <span role="status" className="inline-flex min-h-11 items-center gap-2 px-2 text-sm text-[#514b3e]"><Loader2 className="h-4 w-4 animate-spin" />Memproses gambar…</span>}
         </div>
       </div>}
@@ -257,11 +256,27 @@ export default function GameBuilderClient({ notify }: { notify: (message: string
   const [validationIssue, setValidationIssue] = useState<GameBlueprintPublishIssue | null>(null);
   const [selectedOption, setSelectedOption] = useState(0);
   const [previewViewport, setPreviewViewport] = useState<"phone" | "class">("phone");
+  const [itemImageDrafts, setItemImageDrafts] = useState<Record<string, QuestionImageDraft>>({});
+  const itemImageDraftsRef = useRef(itemImageDrafts);
+  itemImageDraftsRef.current = itemImageDrafts;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedSnapshot = useRef<string | null>(null);
   const draggedIndex = useRef<number | null>(null);
   const currentItem = draft?.items[selectedOption];
   const currentTemplate = GAME_TEMPLATES.find((template) => template.id === draft?.template);
+  const setItemImageDraft = (itemId: string, value: QuestionImageDraft | null) => {
+    const previous = itemImageDraftsRef.current;
+    const oldUrl = previous[itemId]?.previewUrl;
+    if (oldUrl && oldUrl !== value?.previewUrl) URL.revokeObjectURL(oldUrl);
+    const next = { ...previous };
+    if (value) next[itemId] = value;
+    else delete next[itemId];
+    itemImageDraftsRef.current = next;
+    setItemImageDrafts(next);
+  };
+  useEffect(() => () => {
+    Object.values(itemImageDraftsRef.current).forEach((image) => { if (image.previewUrl) URL.revokeObjectURL(image.previewUrl); });
+  }, []);
   const visibleGames = games.filter((game) => {
     const destination = game.destination || (game.status === "session" ? "session" : game.status === "independent" ? "independent" : "public");
     const queryMatch = !listQuery.trim() || game.title.toLocaleLowerCase("id-ID").includes(listQuery.trim().toLocaleLowerCase("id-ID"));
@@ -314,7 +329,8 @@ export default function GameBuilderClient({ notify }: { notify: (message: string
     });
   }
   function updateInitials(value: string) { updateDraft((game) => ({ ...game, cardInitials: value.replace(/[^a-z0-9]/gi, "").toLocaleUpperCase("id-ID").slice(0, 4) })); }
-  function updateItem(index: number, item: GameBlueprintItem) { updateDraft((game) => ({ ...game, items: game.items.map((current, i) => i === index ? item : current) })); }
+  function updateItemById(item: GameBlueprintItem) { updateDraft((game) => ({ ...game, items: game.items.map((current) => current.id === item.id ? item : current) })); }
+  function updateItemImageById(itemId: string, imageUrl?: string) { updateDraft((game) => ({ ...game, items: game.items.map((current) => current.id === itemId ? { ...current, imageUrl } : current) })); }
   function createGame(template: GameTemplateId) { const game = createEmptyBlueprint(template); setDraft(game); setPublishMode(null); setTargetDestination(null); savedSnapshot.current = null; setStep(0); setSelectedOption(0); setError(""); setValidationAttempted(false); setValidationIssue(null); setTemplatePickerOpen(false); }
   function selectPublishMode(mode: "public" | "draft") {
     setPublishMode(mode);
@@ -355,15 +371,8 @@ export default function GameBuilderClient({ notify }: { notify: (message: string
   function addItem() {
     if (!draft) return;
     const seed = createEmptyBlueprint(draft.template).items[0];
-    updateDraft((game) => ({ ...game, items: [...game.items, { ...seed, id: `item-${Date.now()}`, prompt: "", timeLimitSec: game.settings.defaultQuestionTimeSec ?? 20 }] }));
+    updateDraft((game) => ({ ...game, items: [...game.items, { ...seed, id: `item-${Date.now()}`, prompt: "", timeLimitSec: 20 }] }));
     setSelectedOption(draft.items.length);
-  }
-  async function applyDefaultQuestionTimeToAll() {
-    if (!draft) return;
-    const seconds = draft.settings.defaultQuestionTimeSec ?? 20;
-    const approved = await confirm({ title: "Terapkan waktu ke semua soal?", description: `Semua ${draft.items.length} soal akan menggunakan waktu ${seconds === 60 ? "1 menit" : `${seconds} detik`}.`, confirmLabel: "Terapkan" });
-    if (!approved) return;
-    updateDraft((game) => ({ ...game, items: game.items.map((item) => ({ ...item, timeLimitSec: seconds })) }));
   }
   function duplicateItem(index: number) {
     if (!draft) return;
@@ -372,6 +381,7 @@ export default function GameBuilderClient({ notify }: { notify: (message: string
   }
   function deleteItem(index: number) {
     if (!draft || draft.items.length < 2) return;
+    setItemImageDraft(`${draft.id}:${draft.items[index].id}`, null);
     updateDraft((game) => ({ ...game, items: game.items.filter((_, i) => i !== index) }));
     setSelectedOption(Math.max(0, index - 1));
   }
@@ -521,11 +531,11 @@ export default function GameBuilderClient({ notify }: { notify: (message: string
     {step === 0 && <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_18rem]"><div className="grid gap-4 sm:grid-cols-2">{[["Judul kuis", "title", draft.title], ["Topik", "topic", draft.topic]].map(([label, key, value]) => <label key={key} className="block text-sm font-bold">{label}<input data-game-field={key} className={fieldClass} value={value as string} onChange={(event) => updateDraft((game) => ({ ...game, [key]: event.target.value }))} />{validationAttempted && validationIssue?.field === key && <span role="alert" className="mt-1 block text-sm font-semibold text-[#943520]">{validationIssue.message}</span>}</label>)}<label className="block text-sm font-bold">Inisial Kartu<input aria-label="Inisial Kartu" maxLength={4} minLength={2} value={draft.cardInitials} onChange={(event) => updateInitials(event.target.value)} className={fieldClass} placeholder="2–4 huruf" /><span className="mt-1 block text-xs font-normal text-[#625f54]">2–4 karakter, otomatis menjadi huruf kapital.</span></label><label className="block text-sm font-bold">Level CEFR<select className={fieldClass} value={draft.level} onChange={(event) => updateDraft((game) => ({ ...game, level: event.target.value as GameBlueprint["level"] }))}>{["A1", "A2", "B1", "B2", "C1", "C2"].map((level) => <option key={level}>{level}</option>)}</select></label><label className="block text-sm font-bold">Bahasa<select className={fieldClass} value={draft.language} onChange={(event) => updateDraft((game) => ({ ...game, language: event.target.value as GameBlueprint["language"] }))}><option value="id-en">Indonesia dan Inggris</option><option value="id">Indonesia</option><option value="en">Inggris</option></select></label><fieldset className="space-y-4 rounded-xl border border-[#c9bda7] bg-white p-4 sm:col-span-2 sm:p-5"><legend className="px-1 text-sm font-bold text-[#20251f]">Status dan tujuan kuis</legend><div><p className="text-sm font-semibold text-[#183b2d]">Pilih status publikasi</p><p className="mt-1 text-xs leading-5 text-[#514b3e]">Pilih salah satu dulu. Tujuan Sesi dan Latihan Mandiri akan terbuka setelahnya.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{([{ id: "public", title: "Terbitkan", description: "Terbit dan dapat ditemukan di katalog." }, { id: "draft", title: "Draft", description: "Simpan untuk dilanjutkan nanti." }] as const).map((choice) => <button key={choice.id} type="button" aria-pressed={publishMode === choice.id} onClick={() => selectPublishMode(choice.id)} className={`min-h-16 rounded-lg border px-4 py-3 text-left transition-colors ${publishMode === choice.id ? "border-[#183b2d] bg-[#244b3a] text-white" : "border-[#b8aa8e] bg-[#fdf9f0] text-[#183b2d] hover:bg-[#e6eadf]"}`}><strong className="block text-sm">{choice.title}</strong><span className={`mt-1 block text-xs ${publishMode === choice.id ? "text-white/90" : "text-[#514b3e]"}`}>{choice.description}</span></button>)}</div></div><div className="border-t border-[#e2d8c7] pt-4"><p className="text-sm font-semibold text-[#183b2d]">tujuan kuis</p><p className="mt-1 text-xs leading-5 text-[#514b3e]">{publishMode ? "Pilih tempat kuis ini digunakan." : "Terkunci sampai status Terbitkan atau Draft dipilih."}</p><div className="mt-2 grid gap-2 sm:grid-cols-3">{([{ id: "public", title: "Kuis Website", description: "Tampil di halaman Kuis." }, { id: "session", title: "Sesi Tatap Muka", description: "Hanya untuk dipilih ke sesi kelas." }, { id: "independent", title: "Latihan mandiri", description: "Kuis latihan untuk kelas." }] as const).map((choice) => <button key={choice.id} type="button" disabled={!publishMode} aria-pressed={targetDestination === choice.id} onClick={() => selectDestination(choice.id)} className={`min-h-16 rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:border-[#d8d1c4] disabled:bg-[#eeeae2] disabled:text-[#746f64] ${targetDestination === choice.id && publishMode ? "border-[#183b2d] bg-[#e6eadf] text-[#183b2d] ring-1 ring-[#244b3a]" : "border-[#b8aa8e] bg-[#fdf9f0] text-[#183b2d] enabled:hover:bg-[#f7f0e3]"}`}><strong className="block text-sm">{choice.title}</strong><span className={`mt-1 block text-xs leading-5 ${!publishMode ? "text-[#746f64]" : "text-[#514b3e]"}`}>{choice.description}</span></button>)}</div></div>{error && !publishMode && <p role="alert" className="text-sm font-semibold text-[#943520]">{error}</p>}</fieldset></div><aside className="rounded-xl border border-[#d3e0d3] bg-white/90 p-5"><h3 className="font-bold text-[#183b2d]">{currentTemplate?.title || "Jenis kuis"}</h3><p className="mt-2 text-sm leading-6 text-[#3d4038]">{currentTemplate?.description}</p></aside></div>}
 
     {step === 1 && <div className="grid gap-5 xl:grid-cols-[14rem_minmax(0,1fr)]"><aside className="space-y-3 rounded-xl border border-[#d3e0d3] bg-white/90 p-4 sm:p-5"><div className="space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">Daftar Soal <span className="text-[#625f54]">({draft.items.length})</span></h3><button type="button" className={iconButtonClass} aria-label="Tambah item" title="Tambah item" onClick={addItem}><Plus className="h-4 w-4" /></button></div><div className="flex flex-wrap gap-2"><label className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-[#b8aa8e] bg-white px-3 text-xs font-bold text-[#244b3a]">Impor soal<input type="file" accept=".csv,.xlsx,.xls" className="sr-only" onChange={(event) => { void handleFile(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label><button type="button" onClick={downloadImportTemplate} className="inline-flex min-h-11 items-center rounded-lg px-3 text-xs font-bold text-[#244b3a] underline underline-offset-4">Unduh Format Template</button></div><p className="text-xs leading-5 text-[#625f54]">Wajib: {QUIZ_IMPORT_TEMPLATES[draft.template].headers.filter((header) => header !== "waktu_detik").join(" · ")} · waktu_detik opsional</p></div><div role="listbox" aria-label="Daftar soal" className="space-y-2">{draft.items.map((item, index) => <QuestionListOption key={item.id} item={item} index={index} selected={selectedOption === index} last={index === draft.items.length - 1} onSelect={setSelectedOption} onMove={moveItem} onDragStart={(event) => { event.stopPropagation(); draggedIndex.current = index; event.dataTransfer.effectAllowed = "move"; }} onDrop={(targetIndex) => { if (draggedIndex.current !== null) moveItem(draggedIndex.current, targetIndex); draggedIndex.current = null; }} />)}</div></aside>
-      <div className="min-w-0 space-y-5">{draft.items.length === 0 && validationAttempted && validationIssue?.step === 1 && <p role="alert" className="rounded-lg border border-[#943520]/30 bg-[#fff5f0] p-4 text-sm font-semibold text-[#7c2d1c]">{validationIssue.message}</p>}{currentItem && <section id={`game-question-${selectedOption}`} tabIndex={-1} className="scroll-mt-24 rounded-xl border border-[#d2c5ad] bg-[#fdf9f0] p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ba472f] sm:p-6"><div className="mb-5 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold text-[#183b2d]">Item {selectedOption + 1}</h3><p className="mt-1 text-xs text-[#625f54]">Lengkapi isi soal dan jawaban.</p></div><div className="flex gap-2"><button type="button" title="Duplikat item" aria-label="Duplikat item" className={iconButtonClass} onClick={() => duplicateItem(selectedOption)}><Copy className="h-4 w-4" /></button><button type="button" title="Hapus item" aria-label="Hapus item" className={`${iconButtonClass} text-[#943520]`} disabled={draft.items.length < 2} onClick={() => deleteItem(selectedOption)}><Trash2 className="h-4 w-4" /></button></div></div>{validationAttempted && validationIssue?.step === 1 && validationIssue.itemIndex === selectedOption && validationIssue.field !== "prompt" && <p role="alert" className="mb-4 rounded-lg border border-[#943520]/30 bg-[#fff5f0] p-3 text-sm font-semibold text-[#7c2d1c]">{validationIssue.message}</p>}<ItemEditor item={currentItem} template={draft.template} onChange={(item) => updateItem(selectedOption, item)} onSpeak={speak} confirmDelete={async (description) => confirm({ title: "Hapus kosakata?", description, confirmLabel: "Hapus kosakata", variant: "danger" })} promptError={validationAttempted && validationIssue?.field === "prompt" && validationIssue.itemIndex === selectedOption} /></section>}
+      <div className="min-w-0 space-y-5">{draft.items.length === 0 && validationAttempted && validationIssue?.step === 1 && <p role="alert" className="rounded-lg border border-[#943520]/30 bg-[#fff5f0] p-4 text-sm font-semibold text-[#7c2d1c]">{validationIssue.message}</p>}{currentItem && <section id={`game-question-${selectedOption}`} tabIndex={-1} className="scroll-mt-24 rounded-xl border border-[#d2c5ad] bg-[#fdf9f0] p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ba472f] sm:p-6"><div className="mb-5 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold text-[#183b2d]">Item {selectedOption + 1}</h3><p className="mt-1 text-xs text-[#625f54]">Lengkapi isi soal dan jawaban.</p></div><div className="flex gap-2"><button type="button" title="Duplikat item" aria-label="Duplikat item" className={iconButtonClass} onClick={() => duplicateItem(selectedOption)}><Copy className="h-4 w-4" /></button><button type="button" title="Hapus item" aria-label="Hapus item" className={`${iconButtonClass} text-[#943520]`} disabled={draft.items.length < 2} onClick={() => deleteItem(selectedOption)}><Trash2 className="h-4 w-4" /></button></div></div>{validationAttempted && validationIssue?.step === 1 && validationIssue.itemIndex === selectedOption && validationIssue.field !== "prompt" && <p role="alert" className="mb-4 rounded-lg border border-[#943520]/30 bg-[#fff5f0] p-3 text-sm font-semibold text-[#7c2d1c]">{validationIssue.message}</p>}<ItemEditor item={currentItem} template={draft.template} onChange={updateItemById} onImageUrlChange={(url) => updateItemImageById(currentItem.id, url)} onSpeak={speak} confirmDelete={async (description) => confirm({ title: "Hapus kosakata?", description, confirmLabel: "Hapus kosakata", variant: "danger" })} imageDraftKey={`${draft.id}:${currentItem.id}`} imageDraft={itemImageDrafts[`${draft.id}:${currentItem.id}`]} onImageDraftChange={setItemImageDraft} promptError={validationAttempted && validationIssue?.field === "prompt" && validationIssue.itemIndex === selectedOption} /></section>}
         
       </div></div>}
 
-    {step === 2 && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,0.85fr)]"><section data-game-field="settings" tabIndex={-1} className="scroll-mt-24 space-y-5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ba472f]"><div className="rounded-xl border border-[#d3e0d3] bg-white p-4"><p className="text-sm font-bold text-[#20251f]">Waktu bawaan untuk soal baru</p><div className="mt-2 flex flex-wrap gap-2">{QUESTION_TIME_OPTIONS.map((seconds) => <button key={seconds} type="button" aria-pressed={draft.settings.defaultQuestionTimeSec === seconds} onClick={() => updateDraft((game) => ({ ...game, settings: { ...game.settings, defaultQuestionTimeSec: seconds } }))} className={`min-h-11 min-w-[72px] rounded-lg border px-3 text-sm font-bold ${draft.settings.defaultQuestionTimeSec === seconds ? "border-[#244b3a] bg-[#244b3a] text-white" : "border-[#b8aa8e] bg-white text-[#244b3a] hover:bg-[#e6eadf]"}`}>{seconds === 60 ? "1 menit" : `${seconds} detik`}</button>)}</div><button type="button" onClick={() => void applyDefaultQuestionTimeToAll()} className="mt-3 inline-flex min-h-11 items-center rounded-lg border border-[#244b3a] px-4 text-sm font-bold text-[#244b3a] hover:bg-[#e6eadf]">Terapkan ke semua soal</button></div><div className="grid gap-4 sm:grid-cols-2">{targetDestination !== "public" && <label className="block text-sm font-bold">Jumlah nyawa<input type="number" min={1} max={10} className={fieldClass} value={draft.settings.hearts} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, hearts: Number(event.target.value) } }))} /></label>}<label className="block text-sm font-bold">Batas waktu (detik)<input type="number" min={0} max={3600} className={fieldClass} value={draft.settings.timeLimitSec} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, timeLimitSec: Number(event.target.value) } }))} /><span className="mt-1 block text-xs font-normal text-[#625f54]">Isi 0 jika tanpa batas waktu.</span></label><label className="block text-sm font-bold">Mode<select className={fieldClass} value={draft.settings.mode} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, mode: event.target.value as GameBlueprint["settings"]["mode"] } }))}><option value="both">Solo dan kelas</option><option value="solo">Solo</option><option value="class">Kelas</option></select></label><label className="block text-sm font-bold">Tema warna<select className={fieldClass} value={draft.settings.theme} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, theme: event.target.value as GameBlueprint["settings"]["theme"] } }))}><option value="forest">Hutan Sapen</option><option value="tomato">Merah bata</option><option value="saffron">Saffron</option><option value="ocean">Biru laut</option></select></label></div><label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={draft.settings.randomizeQuestions} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, randomizeQuestions: event.target.checked } }))} className="h-4 w-4 accent-[#244b3a]" />Acak urutan soal</label><label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={draft.settings.randomizeOptions} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, randomizeOptions: event.target.checked } }))} className="h-4 w-4 accent-[#244b3a]" />Acak pilihan jawaban</label><label className="block text-sm font-bold">Maskot (opsional)<input className={fieldClass} value={draft.settings.mascot || ""} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, mascot: event.target.value } }))} /></label></section>
+    {step === 2 && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,0.85fr)]"><section data-game-field="settings" tabIndex={-1} className="scroll-mt-24 space-y-5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ba472f]"><div className="grid gap-4 sm:grid-cols-2">{targetDestination !== "public" && <label className="block text-sm font-bold">Jumlah nyawa<input type="number" min={1} max={10} className={fieldClass} value={draft.settings.hearts} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, hearts: Number(event.target.value) } }))} /></label>}<label className="block text-sm font-bold">Batas waktu (detik)<input type="number" min={0} max={3600} className={fieldClass} value={draft.settings.timeLimitSec} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, timeLimitSec: Number(event.target.value) } }))} /><span className="mt-1 block text-xs font-normal text-[#625f54]">Isi 0 jika tanpa batas waktu.</span></label><label className="block text-sm font-bold">Mode<select className={fieldClass} value={draft.settings.mode} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, mode: event.target.value as GameBlueprint["settings"]["mode"] } }))}><option value="both">Solo dan kelas</option><option value="solo">Solo</option><option value="class">Kelas</option></select></label></div><label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={draft.settings.randomizeQuestions} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, randomizeQuestions: event.target.checked } }))} className="h-4 w-4 accent-[#244b3a]" />Acak urutan soal</label><label className="flex min-h-11 items-center gap-3 text-sm font-medium"><input type="checkbox" checked={draft.settings.randomizeOptions} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, randomizeOptions: event.target.checked } }))} className="h-4 w-4 accent-[#244b3a]" />Acak pilihan jawaban</label><label className="block text-sm font-bold">Maskot (opsional)<input className={fieldClass} value={draft.settings.mascot || ""} onChange={(event) => updateDraft((game) => ({ ...game, settings: { ...game.settings, mascot: event.target.value } }))} /></label></section>
       {currentItem && <GamePreview key={`${draft.template}-${currentItem.id}`} game={draft} item={currentItem} viewport={previewViewport} />}
     </div>}
 

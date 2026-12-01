@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Mail, User } from "lucide-react";
@@ -15,6 +15,11 @@ export default function DaftarPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const emailFromLogin = new URLSearchParams(window.location.search).get("email");
+    if (emailFromLogin) setEmail(emailFromLogin);
+  }, []);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();

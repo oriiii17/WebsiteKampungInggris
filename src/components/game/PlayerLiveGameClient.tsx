@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Gamepad2, CheckCircle2, XCircle, Clock, Trophy, Loader2, ArrowRight, Send, Volume2, Crown, Medal, LogOut, Circle, Triangle, Square, Diamond, X } from "lucide-react";
+import { Gamepad2, CheckCircle2, XCircle, Clock, Loader2, ArrowRight, Send, Volume2, LogOut, Circle, Triangle, Square, Diamond, X } from "lucide-react";
 import confetti from "canvas-confetti";
 import { markGuestGameCompleted } from "@/lib/guest-game-progress";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import FinalResults from "@/components/game/FinalResults";
+import { clearClassSessionReturnContext, getClassSessionReturnContext, type ClassSessionReturnContext } from "@/lib/class-session-return";
 
 type Q = any;
 interface PlayerInfo { id: string; name: string; score: number; }
@@ -20,7 +22,7 @@ const SHAPES = [
 
 function shuffle<T>(arr: T[]): T[] { const a = [...arr]; for (let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
-export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode = false, guestParticipantId, saveHistory = false }: { pin: string; guestMode?: boolean; sessionMode?: boolean; guestParticipantId?: string; saveHistory?: boolean }) {
+export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode = false, guestParticipantId, saveHistory = false, sessionClassHref }: { pin: string; guestMode?: boolean; sessionMode?: boolean; guestParticipantId?: string; saveHistory?: boolean; sessionClassHref?: string }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [playerId, setPlayerId] = useState("");
@@ -30,6 +32,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const [closeFallback, setCloseFallback] = useState(false);
   const [scoreHistoryStatus, setScoreHistoryStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [scoreHistoryAttempt, setScoreHistoryAttempt] = useState(0);
+  const [classReturnContext, setClassReturnContext] = useState<ClassSessionReturnContext | null>(null);
   const [state, setState] = useState<SessionState | null>(null);
   const [remainingTime, setRemainingTime] = useState(20);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -68,10 +71,15 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   }
 
   useEffect(() => {
+    setClassReturnContext(getClassSessionReturnContext());
     const raw = sessionStorage.getItem(`sapen_game_${pin}`);
     if (!raw) { router.push(`/game/join?pin=${pin}`); return; }
     try { const p = JSON.parse(raw); setPlayerId(p.playerId); setPlayerName(p.playerName); setGuestMode(initialGuestMode || p.guestMode === true); setScanEntry(p.entry === "scan"); } catch { router.push(`/game/join?pin=${pin}`); }
   }, [initialGuestMode, pin, router]);
+
+  useEffect(() => {
+    if (sessionClassHref && /^\/kelas\/[^/?#]+$/.test(sessionClassHref)) setClassReturnContext(getClassSessionReturnContext());
+  }, [sessionClassHref]);
 
   useEffect(() => {
     const evtSource = new EventSource(`/api/game/live/${pin}/stream`);
@@ -132,8 +140,8 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
           setScoreHistoryStatus("saved");
         }).catch(() => setScoreHistoryStatus("error"));
       }
-      confetti({ particleCount: 140, spread: 100, origin: { y: 0.6 }, colors: ["#F59E0B", "#14532D", "#ffffff"] });
-      setTimeout(() => confetti({ particleCount: 80, spread: 120, origin: { y: 0.5 } }), 400);
+      confetti({ particleCount: 140, spread: 100, origin: { y: 0.6 }, colors: ["#F59E0B", "#14532D", "#ffffff"], zIndex: 0 });
+      setTimeout(() => confetti({ particleCount: 80, spread: 120, origin: { y: 0.5 }, zIndex: 0 }), 400);
     }
   }, [guestMode, guestParticipantId, playerId, pin, saveHistory, scoreHistoryAttempt, state?.gameId, state?.playersList, state?.status, state?.templateTitle]);
 
@@ -153,13 +161,36 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const qType = q?.type || "kuis_live";
   const myPlayerInfo = state?.playersList.find((p) => p.id === playerId);
   const rankedPlayers = useMemo(() => [...(state?.playersList || [])].sort((a, b) => b.score - a.score), [state?.playersList]);
-  const remainingRankedPlayers = rankedPlayers.length >= 3 ? rankedPlayers.slice(3) : rankedPlayers;
   const myRank = rankedPlayers.findIndex((p) => p.id === playerId) + 1;
 
   const returnFromGame = () => {
     if (!scanEntry) { router.push("/"); return; }
     window.close();
     window.setTimeout(() => { if (!window.closed) setCloseFallback(true); }, 250);
+  };
+
+  const returnToSessionClass = async () => {
+    if (sessionClassHref && /^\/kelas\/[^/?#]+$/.test(sessionClassHref)) {
+      router.push(sessionClassHref);
+      return;
+    }
+    const context = getClassSessionReturnContext() || classReturnContext;
+    if (!context) { returnFromGame(); return; }
+    try {
+      const response = await fetch(`/api/class-sessions/${encodeURIComponent(context.code)}`, { cache: "no-store" });
+      const data = await response.json();
+      const activeSession = data?.session;
+      if (response.ok && activeSession?.id === context.sessionId && activeSession?.status === "open" && activeSession?.registrationStatus === "approved" && activeSession?.classId === context.classId) {
+        const classSegment = activeSession.classSlug || context.classId;
+        router.push(`/kelas/${encodeURIComponent(classSegment)}`);
+        return;
+      }
+    } catch {
+      // If server validation fails, do not send the player to a potentially inaccessible class.
+    }
+    clearClassSessionReturnContext(context.sessionId);
+    setClassReturnContext(null);
+    router.push("/");
   };
 
   async function confirmExitGame() {
@@ -185,8 +216,8 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const rights = Array.from(new Set((q?.pairs||[]).map((p:any)=>p.right)));
 
   return (
-    <div className={`workbook-live flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none select-none flex-col overflow-hidden bg-paper transition-all ${flash === "correct" ? "bg-emerald-900/40 ring-4 ring-emerald-400/60" : ""} ${flash === "wrong" ? "animate-[shake_.35s_ease]" : ""}`}>
-      <header className="flex h-14 min-h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-2.5 backdrop-blur sm:px-4">
+    <div style={state.status === "podium" ? { background: "transparent" } : undefined} className={`workbook-live relative isolate flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none select-none flex-col overflow-hidden bg-paper transition-all ${flash === "correct" ? "bg-emerald-900/40 ring-4 ring-emerald-400/60" : ""} ${flash === "wrong" ? "animate-[shake_.35s_ease]" : ""}`}>
+      {state.status !== "podium" && <header className="flex h-14 min-h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-2.5 backdrop-blur sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <div aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white"><Gamepad2 className="h-4 w-4" /></div>
           <div className="min-w-0">
@@ -199,7 +230,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
           {myRank > 0 && <span aria-label={`Peringkat ${myRank}`} className="rounded-full border border-slate-700 bg-slate-800 px-2 py-1 text-sm font-bold text-white">#{myRank}</span>}
           <button type="button" onClick={() => void confirmExitGame()} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-slate-600 px-2 text-sm font-bold text-white hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 sm:px-3" aria-label="Keluar dari kuis" title="Keluar dari kuis"><LogOut aria-hidden="true" className="h-4 w-4" /><span className="hidden sm:inline">Keluar</span></button>
         </div>
-      </header>
+      </header>}
 
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3">
         {state.status === "lobby" && (
@@ -309,42 +340,28 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
           </div>
         )}
 
-        {state.status === "podium" && (
-          <div className="surface-dark relative isolate my-auto flex max-h-full w-full flex-col overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_top,#28523d_0%,#173627_42%,#10251c_100%)] px-3 py-2 text-center sm:px-6 sm:py-3 animate-[fadeIn_.4s_ease]">
-            <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-amber-200/10" />
-            <div className="relative mx-auto w-full max-w-4xl space-y-2">
-              <header className="flex shrink-0 items-center justify-center gap-2 text-left">
-                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-amber-200/30 bg-amber-300/15 text-amber-200 sm:h-11 sm:w-11"><Trophy className="h-6 w-6" /></div>
-                <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[.14em] text-amber-200">Kuis selesai</p><h2 className="truncate font-display text-xl font-bold leading-tight sm:text-2xl">Kerja bagus, {playerName}!</h2><p className="truncate text-xs sm:text-sm"><span className="surface-dark-muted">Peringkat akhir · {state.templateTitle}</span></p></div>
-              </header>
-
-              {rankedPlayers.length >= 3 && <div aria-label="Podium tiga peserta teratas" className="grid h-[clamp(108px,19dvh,156px)] shrink-0 grid-cols-3 items-end gap-2 border-b border-white/15 px-1 pb-1">
-                {[{ player: rankedPlayers[1], rank: 2, medal: "bg-[#d7dde0]", height: "h-12" }, { player: rankedPlayers[0], rank: 1, medal: "bg-[#f3c969]", height: "h-16" }, { player: rankedPlayers[2], rank: 3, medal: "bg-[#bd7048]", height: "h-10" }].map(({ player, rank, medal, height }) => <div key={player.id} className={`flex min-w-0 flex-col items-center justify-end rounded-t-xl border border-white/10 px-1 pt-1 ${player.id === playerId ? "ring-2 ring-white" : ""}`}>
-                  <span title={player.name} className="line-clamp-2 max-w-full break-words text-[11px] font-extrabold leading-tight sm:text-sm">{player.name}{player.id === playerId ? " (kamu)" : ""}</span><span className="text-xs font-bold tabular-nums">{player.score} pt</span>
-                  <span className={`mt-1 grid w-full place-items-center rounded-t-lg ${height} ${medal} text-sm font-black sm:text-base`}><span className="surface-medal-ink">#{rank}</span></span>
-                </div>)}
-              </div>}
-
-              <div className="grid grid-cols-[minmax(0,.72fr)_minmax(0,1.28fr)] gap-2 text-left">
-                <section className="flex flex-col justify-center rounded-xl border border-white/15 bg-white/[.07] p-2 sm:p-3"><div className="flex items-center gap-1.5 text-xs font-bold sm:text-sm"><Crown aria-hidden="true" className="h-4 w-4 shrink-0 text-amber-200" />Pencapaianmu</div><p className="mt-1 font-display text-3xl font-bold leading-none text-amber-200">#{myRank || "—"}</p><p className="text-sm font-bold tabular-nums">{myPlayerInfo?.score || 0} poin</p><p className="surface-dark-muted mt-1 hidden text-xs leading-snug sm:block">Skor dihitung dari ketepatan dan kecepatan.</p></section>
-                <section aria-label="Leaderboard akhir" className="flex flex-col rounded-xl border border-white/15 bg-[#0d1d17]/70 p-2 sm:p-3"><h3 className="flex shrink-0 items-center gap-1.5 text-sm font-bold"><Medal aria-hidden="true" className="h-4 w-4 text-amber-200" />Peringkat pemain</h3>{remainingRankedPlayers.length ? <ol className="mt-1 max-h-[28dvh] space-y-1 overflow-y-auto pr-1">{remainingRankedPlayers.map((player, index) => { const rank = rankedPlayers.length >= 3 ? index + 4 : index + 1; return <li key={player.id} className={`flex min-h-9 items-center gap-2 rounded-lg border px-2 py-1 ${player.id === playerId ? "border-amber-200/80 bg-amber-200/15 ring-1 ring-amber-100/70" : "border-transparent bg-white/[.05]"}`}><span className="surface-dark-muted w-7 shrink-0 font-mono text-xs font-bold">#{rank}</span><span title={player.name} className="min-w-0 flex-1 truncate text-sm font-semibold">{player.name}{player.id === playerId && <span className="surface-dark-muted ml-1 text-xs">(kamu)</span>}</span><span className="shrink-0 text-xs font-bold tabular-nums sm:text-sm">{player.score} pt</span></li>; })}</ol> : rankedPlayers.length ? <p className="surface-dark-muted mt-2 text-sm">Semua peserta sudah tampil di podium.</p> : <p className="surface-dark-muted mt-2 text-sm">Belum ada skor peserta.</p>}</section>
-              </div>
-
-              {saveHistory && scoreHistoryStatus !== "idle" && <div className="shrink-0"><p role="status" className={`truncate text-xs font-semibold ${scoreHistoryStatus === "error" ? "text-amber-100" : "text-emerald-100"}`}>{scoreHistoryStatus === "saving" ? "Menyimpan skor ke Riwayat Kuis…" : scoreHistoryStatus === "saved" ? "Skor tersimpan di Riwayat Kuis akun Anda." : "Skor belum tersimpan. Periksa koneksi lalu coba lagi."}</p>{scoreHistoryStatus === "error" && <button type="button" onClick={() => { savedLiveScoreRef.current = null; setScoreHistoryAttempt((attempt) => attempt + 1); }} className="mt-1 inline-flex min-h-11 items-center rounded-lg border border-white/40 px-3 text-sm font-bold hover:bg-white/10">Coba simpan lagi</button>}</div>}
-              {closeFallback && <p role="status" className="shrink-0 rounded-lg border border-amber-200/25 bg-amber-100/10 px-3 py-1.5 text-xs">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}
-              <button type="button" onClick={returnFromGame} className="inline-flex h-11 min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#c24a31] px-5 text-sm font-bold shadow-lg transition hover:bg-[#a83d2a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-100">{scanEntry ? "Selesai · tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button>
-            </div>
-          </div>
-        )}
+        {state.status === "podium" && <FinalResults
+          title={state.templateTitle}
+          players={rankedPlayers}
+          currentPlayerId={playerId}
+          playerAction={{
+            label: sessionClassHref || classReturnContext ? "Kembali ke kelas" : scanEntry ? "Selesai · tutup halaman" : "Kembali ke beranda",
+            onBack: sessionClassHref || classReturnContext ? () => { void returnToSessionClass(); } : returnFromGame,
+            status: saveHistory && scoreHistoryStatus !== "idle"
+              ? scoreHistoryStatus === "saving" ? "Menyimpan skor ke Riwayat Kuis…" : scoreHistoryStatus === "saved" ? "Skor tersimpan di Riwayat Kuis akun Anda." : "Skor belum tersimpan. Periksa koneksi lalu coba lagi."
+              : closeFallback ? "Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual." : undefined,
+            onRetry: saveHistory && scoreHistoryStatus === "error" ? () => { savedLiveScoreRef.current = null; setScoreHistoryAttempt((attempt) => attempt + 1); } : undefined,
+          }}
+        />}
 
         {state.status === "closed" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center space-y-4 overflow-auto p-3 text-center"><h2 className="text-xl font-bold text-white">Sesi Kuis Ditutup</h2><p className="text-sm text-slate-300">Pengajar telah menutup sesi ini.</p>{closeFallback && <p role="status" className="text-sm text-amber-100">Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual.</p>}<button type="button" onClick={returnFromGame} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-bold text-white hover:bg-emerald-500">{scanEntry ? "Tutup halaman" : "Kembali ke beranda"}{!scanEntry && <ArrowRight className="h-4 w-4" />}</button></div>
         )}
       </main>
 
-      <div aria-live="polite" className="flex h-12 min-h-12 shrink-0 items-center justify-center border-t border-slate-700 bg-slate-950/90 px-3 text-center text-sm font-semibold text-slate-200">
+      {state.status !== "podium" && <div aria-live="polite" className="flex h-12 min-h-12 shrink-0 items-center justify-center border-t border-slate-700 bg-slate-950/90 px-3 text-center text-sm font-semibold text-slate-200">
         {state.status === "question" ? (hasSubmitted ? "Jawaban terkirim · Menunggu host" : remainingTime === 0 ? "Waktu menjawab habis" : "Pilih jawaban sebelum waktu habis") : state.status === "lobby" ? "Menunggu host memulai kuis" : state.status === "reveal" ? "Menunggu host melanjutkan" : state.status === "closed" ? "Sesi kuis ditutup" : "Kuis selesai"}
-      </div>
+      </div>}
 
       {showFullQuestion && q && <div className="fixed inset-0 z-[110] grid place-items-center bg-[#10251c]/80 p-4" role="presentation" onKeyDown={(event) => { if (event.key === "Escape") setShowFullQuestion(false); }} onMouseDown={(event) => { if (event.target === event.currentTarget) setShowFullQuestion(false); }}>
         <section role="dialog" aria-modal="true" aria-labelledby="full-question-title" className="max-h-[85dvh] w-full max-w-2xl overflow-auto rounded-2xl border border-[#d2c5ad] bg-[#fdf9f0] p-5 text-[#20251f] shadow-2xl sm:p-7">

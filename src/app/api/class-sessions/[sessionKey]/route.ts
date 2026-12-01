@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getGuestServerSession, getServerSession, getSessionWithGuestContext, GUEST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, encodeSessionToken, guestSessionCookieOptions, sessionCookieOptions } from "@/lib/auth";
+import { getServerSession, getSessionWithGuestContext, GUEST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME, encodeSessionToken, guestSessionCookieOptions, sessionCookieOptions } from "@/lib/auth";
 import { readLocalDb } from "@/lib/db";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
 import type { SessionPayload } from "@/lib/types";
@@ -7,14 +7,24 @@ import { isHttpsRequest } from "@/lib/request-security";
 import type { NextRequest } from "next/server";
 import { resolveGuestEntry } from "@/lib/class-session";
 import { closeExpiredClassSessions } from "@/lib/close-expired-class-sessions";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getApiRateLimitStatus, getRequestIp, recordApiRateLimitFailure } from "@/lib/api-rate-limit";
 
 async function getPublicSession(request: NextRequest, context: { params: Promise<{ code: string }> }) {
   await closeExpiredClassSessions();
   const { code: rawCode } = await context.params;
   const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const session = await getSessionWithGuestContext();
-  const viewerType = session?.role === "guest" ? "guest" : session ? "regular" : "visitor";
+  const staff = Boolean(session && ["admin", "pengurus", "developer", "tutor"].includes(session.role));
+  const viewerType = staff ? "staff" : session?.role === "guest" ? "guest" : session ? "regular" : "visitor";
+  const participantKind = session?.origin === "warga_kode" ? "resident" : session ? "regular" : "guest";
   const supabase = await getSupabaseServerClient();
+  if (staff && supabase) {
+    const { data, error } = await supabase.rpc("get_class_session_info", { p_code: code });
+    const row = Array.isArray(data) ? data[0] : data;
+    if (error || !row) return NextResponse.json({ error: "Kode sesi tidak ditemukan." }, { status: 404 });
+    return NextResponse.json({ session: { id: row.id, code: row.code, title: row.title, status: row.status, viewerType: "staff", staffHref: `/admin?tab=sessions&view=aktif&sessionId=${encodeURIComponent(row.id)}` } });
+  }
   if (supabase) {
     const registrationId = session?.guestSessionId && session.guestRegistrationId ? session.guestRegistrationId : null;
     if (registrationId) {
@@ -30,7 +40,7 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
           : { data: null };
         const classSlug = guestClass?.is_published ? guestClass.slug : undefined;
         if (guestData.id !== session.guestSessionId) return NextResponse.json({ error: "Pendaftaran ini tidak terhubung ke sesi yang sedang dibuka." }, { status: 404 });
-        const response = NextResponse.json({ session: { id: guestData.id, code: guestData.code, title: guestData.title, status: guestData.status, registrationStatus: guestData.registration_status, classId: guestData.class_id, classTitle: guestData.class_title, classSlug, startsAt: guestData.starts_at, activeGamePin: guestData.status === "open" && linkedGame?.live_status !== "closed" ? linkedGame?.live_pin || null : null, participantName: session.name || "Guest", viewerType: session.role === "guest" ? "guest" : "regular" } });
+        const response = NextResponse.json({ session: { id: guestData.id, code: guestData.code, title: guestData.title, status: guestData.status, registrationStatus: guestData.registration_status, classId: guestData.class_id, classTitle: guestData.class_title, classSlug, startsAt: guestData.starts_at, activeGamePin: guestData.status === "open" && linkedGame?.live_status !== "closed" ? linkedGame?.live_pin || null : null, participantName: session.name || "Guest", participantKind: guestData.participant_type || participantKind, canAttendAsMember: guestData.participant_type === "resident", viewerType: session.role === "guest" ? "guest" : "regular" } });
         if (classSlug) {
           const updated: SessionPayload = { ...session, guestClassHref: `/kelas/${encodeURIComponent(classSlug)}` };
           const cookieName = session.role === "guest" ? GUEST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
@@ -40,7 +50,7 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
       }
       // Keep the attendee on the pending screen if the summary RPC is stale or unavailable.
       const [{ data: guest }, { data: parent }] = await Promise.all([
-        supabase.from("class_session_guests").select("id,session_id,full_name,status").eq("id", registrationId).eq("session_id", session.guestSessionId ?? "").maybeSingle(),
+        supabase.from("class_session_guests").select("id,session_id,full_name,status,participant_type").eq("id", registrationId).eq("session_id", session.guestSessionId ?? "").maybeSingle(),
         supabase.from("class_sessions").select("id,code,title,status,class_id,starts_at").eq("id", session.guestSessionId ?? "").eq("code", code).maybeSingle(),
       ]);
       if (guest && parent) {
@@ -48,7 +58,7 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
           ? await supabase.from("classes").select("title,slug,is_published").eq("id", parent.class_id).maybeSingle()
           : { data: null };
         const classSlug = klass?.is_published ? klass.slug : undefined;
-        const response = NextResponse.json({ session: { id: parent.id, code: parent.code, title: parent.title, status: parent.status, registrationStatus: guest.status, classId: parent.class_id, classTitle: klass?.title, classSlug, startsAt: parent.starts_at, participantName: guest.full_name, viewerType: session.role === "guest" ? "guest" : "regular" } });
+        const response = NextResponse.json({ session: { id: parent.id, code: parent.code, title: parent.title, status: parent.status, registrationStatus: guest.status, classId: parent.class_id, classTitle: klass?.title, classSlug, startsAt: parent.starts_at, participantName: guest.full_name, participantKind: guest.participant_type || participantKind, canAttendAsMember: guest.participant_type === "resident", viewerType: session.role === "guest" ? "guest" : "regular" } });
         if (classSlug) {
           const updated: SessionPayload = { ...session, guestClassHref: `/kelas/${encodeURIComponent(classSlug)}` };
           const cookieName = session.role === "guest" ? GUEST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
@@ -60,12 +70,12 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
     }
     if (session?.guestSessionId && session.guestRegistrationId) {
       const [{ data: guest }, { data: parent }] = await Promise.all([
-        supabase.from("class_session_guests").select("id,session_id,full_name,status").eq("id", session.guestRegistrationId).eq("session_id", session.guestSessionId).maybeSingle(),
+        supabase.from("class_session_guests").select("id,session_id,full_name,status,participant_type").eq("id", session.guestRegistrationId).eq("session_id", session.guestSessionId).maybeSingle(),
         supabase.from("class_sessions").select("id,code,title,status,class_id,starts_at").eq("id", session.guestSessionId).eq("code", code).maybeSingle(),
       ]);
       if (guest && parent) {
         const { data: klass } = parent.class_id ? await supabase.from("classes").select("title,slug,is_published").eq("id", parent.class_id).maybeSingle() : { data: null };
-        return NextResponse.json({ session: { id: parent.id, code: parent.code, title: parent.title, status: parent.status, registrationStatus: guest.status, classId: parent.class_id, classTitle: klass?.title, classSlug: klass?.is_published ? klass.slug : undefined, startsAt: parent.starts_at, participantName: guest.full_name, viewerType: "regular" } });
+        return NextResponse.json({ session: { id: parent.id, code: parent.code, title: parent.title, status: parent.status, registrationStatus: guest.status, classId: parent.class_id, classTitle: klass?.title, classSlug: klass?.is_published ? klass.slug : undefined, startsAt: parent.starts_at, participantName: guest.full_name, participantKind: guest.participant_type || participantKind, canAttendAsMember: guest.participant_type === "resident", viewerType: "regular" } });
       }
       return NextResponse.json({ error: "Status pendaftaran warga belum dapat dimuat. Coba periksa kembali sebentar lagi." }, { status: 503 });
     }
@@ -77,18 +87,19 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
     const { data, error } = await supabase.rpc("get_class_session_info", { p_code: code });
     const row = Array.isArray(data) ? data[0] : data;
     if (error || !row) return NextResponse.json({ error: "Kode sesi tidak ditemukan." }, { status: 404 });
-    return NextResponse.json({ session: { id: row.id, code: row.code, title: row.title, status: row.status, requireApproval: row.require_approval, attendeeCount: row.attendee_count, classId: row.class_id, classTitle: row.class_title, classSlug: row.class_slug, startsAt: row.starts_at, canAttendAsMember: Boolean(session && (session.origin === "warga_kode" || ["member", "peserta", "umum"].includes(session.role))), canEditSessionName: Boolean(session?.origin === "warga_kode" && !session.email), participantName: session?.name, viewerType } });
+    return NextResponse.json({ session: { id: row.id, code: row.code, title: row.title, status: row.status, requireApproval: row.require_approval, attendeeCount: row.attendee_count, classId: row.class_id, classTitle: row.class_title, classSlug: row.class_slug, startsAt: row.starts_at, canAttendAsMember: Boolean(session?.origin === "warga_kode"), participantKind, canEditSessionName: Boolean(session?.origin === "warga_kode" && !session.email), participantName: session?.name, viewerType, ...(staff ? { staffHref: `/admin?tab=sessions&view=aktif&sessionId=${encodeURIComponent(row.id)}` } : {}) } });
   }
   const db = await readLocalDb();
   const local = db.classSessions?.find((item) => item.code === code);
+  if (staff && local) return NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, viewerType: "staff", staffHref: `/admin?tab=sessions&view=aktif&sessionId=${encodeURIComponent(local.id)}` } });
   if (!local) return NextResponse.json({ error: "Kode sesi tidak ditemukan." }, { status: 404 });
   if (session?.guestSessionId === local.id && session.guestRegistrationId) {
-    const guest = db.classSessionGuests?.find((item) => item.id === session.guestRegistrationId && item.sessionId === local.id);
+      const guest = db.classSessionGuests?.find((item) => item.id === session.guestRegistrationId && item.sessionId === local.id);
     if (guest) {
       const linkedGame = db.classSessionGames?.find((item) => item.sessionId === local.id && item.livePin && item.liveStatus !== "closed");
       const guestClass = db.classes?.find((item) => item.id === local.classId && item.isPublished);
       const classSlug = guestClass?.slug;
-      const response = NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, registrationStatus: guest.status, classId: local.classId, classTitle: db.classes?.find((item) => item.id === local.classId)?.title, classSlug, activeGamePin: local.status === "open" ? linkedGame?.livePin || null : null, participantName: guest.name || session.name, viewerType: session.role === "guest" ? "guest" : "regular" } });
+      const response = NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, registrationStatus: guest.status, classId: local.classId, classTitle: db.classes?.find((item) => item.id === local.classId)?.title, classSlug, activeGamePin: local.status === "open" ? linkedGame?.livePin || null : null, participantName: guest.name || session.name, participantKind: guest.participantType || participantKind, canAttendAsMember: guest.participantType === "resident", viewerType: session.role === "guest" ? "guest" : "regular" } });
       if (guest.status === "approved" && classSlug) {
         const updated: SessionPayload = { ...session, guestClassHref: `/kelas/${encodeURIComponent(classSlug)}` };
         const cookieName = session.role === "guest" ? GUEST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
@@ -100,7 +111,7 @@ async function getPublicSession(request: NextRequest, context: { params: Promise
   if (session?.guestSessionId === local.id && db.classSessionAttendance?.some((item) => item.sessionId === local.id && item.participantKey === `${session.origin}:${session.id}`)) {
     return NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, registrationStatus: "approved", classId: local.classId, classTitle: db.classes?.find((item) => item.id === local.classId)?.title, classSlug: db.classes?.find((item) => item.id === local.classId)?.slug, viewerType: "regular" } });
   }
-  return NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, requireApproval: local.requireApproval, classId: local.classId, classTitle: db.classes?.find((item) => item.id === local.classId)?.title, classSlug: db.classes?.find((item) => item.id === local.classId)?.slug, canAttendAsMember: Boolean(session && (session.origin === "warga_kode" || ["member", "peserta", "umum"].includes(session.role))), canEditSessionName: Boolean(session?.origin === "warga_kode" && !session.email), participantName: session?.name, viewerType } });
+  return NextResponse.json({ session: { id: local.id, code: local.code, title: local.title, status: local.status, requireApproval: local.requireApproval, classId: local.classId, classTitle: db.classes?.find((item) => item.id === local.classId)?.title, classSlug: db.classes?.find((item) => item.id === local.classId)?.slug, canAttendAsMember: Boolean(session?.origin === "warga_kode"), participantKind, canEditSessionName: Boolean(session?.origin === "warga_kode" && !session.email), participantName: session?.name, viewerType, ...(staff ? { staffHref: `/admin?tab=sessions&view=aktif&sessionId=${encodeURIComponent(local.id)}` } : {}) } });
 }
 
 async function joinPublicSession(request: Request, context: { params: Promise<{ code: string }> }) {
@@ -108,74 +119,134 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
   const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const current = await getServerSession();
   const supabase = await getSupabaseServerClient();
+  const staff = Boolean(current && ["admin", "pengurus", "developer", "tutor"].includes(current.role));
+  if (staff) return NextResponse.json({ error: "Pengelola sesi tidak perlu bergabung sebagai peserta.", redirectTo: "/admin?tab=sessions&view=aktif" }, { status: 403 });
+  const participantType = current?.origin === "warga_kode" ? "resident" : current && ["member", "peserta", "umum"].includes(current.role) ? "regular" : null;
+  if (current && !participantType) return NextResponse.json({ error: "Akun ini tidak dapat bergabung sebagai peserta sesi." }, { status: 403 });
+  const guestRateKey = `guest-session:${getRequestIp(request)}:${code}`;
+  const guestFailure = (status: number, error: string) => {
+    if (!current && status < 500) {
+      const recorded = recordApiRateLimitFailure(guestRateKey, 10, 10 * 60 * 1000);
+      if (!recorded.allowed) {
+        const minutes = Math.max(1, Math.ceil(recorded.retryAfterSec / 60));
+        return NextResponse.json({ error: `Terlalu banyak percobaan. Coba lagi dalam ${minutes} menit.` }, { status: 429, headers: { "Retry-After": String(recorded.retryAfterSec) } });
+      }
+    }
+    return NextResponse.json({ error }, { status });
+  };
+  if (!current) {
+    const limit = getApiRateLimitStatus(guestRateKey, 10);
+    if (!limit.allowed) {
+      const minutes = Math.max(1, Math.ceil(limit.retryAfterSec / 60));
+      return NextResponse.json({ error: `Terlalu banyak percobaan. Coba lagi dalam ${minutes} menit.` }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } });
+    }
+  }
+  if (!/^[A-Z0-9]{6}$/.test(code)) return guestFailure(400, "Kode sesi tidak valid. Periksa kembali kode dari pengelola.");
   if (supabase) {
     const { data, error } = await supabase.rpc("get_class_session_info", { p_code: code });
     const row = Array.isArray(data) ? data[0] : data;
-    if (error || !row) return NextResponse.json({ error: "Kode sesi tidak ditemukan." }, { status: 404 });
-    if (row.status !== "open") return NextResponse.json({ error: "Sesi sudah ditutup." }, { status: 410 });
-    if (row.starts_at && new Date(row.starts_at).getTime() > Date.now()) return NextResponse.json({ error: `Sesi belum dibuka. Jadwalnya ${new Date(row.starts_at).toLocaleString("id-ID")}.` }, { status: 425 });
+    if (error) return NextResponse.json({ error: "Server sedang mengalami kendala. Coba lagi beberapa saat." }, { status: 503 });
+    if (!row) return guestFailure(404, "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola.");
+    if (row.status !== "open") return guestFailure(410, "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia.");
+    if (row.starts_at && new Date(row.starts_at).getTime() > Date.now()) return guestFailure(425, "Sesi belum dibuka sesuai jadwal.");
   } else {
     const db = await readLocalDb();
     const local = db.classSessions?.find((item) => item.code === code);
-    if (!local) return NextResponse.json({ error: "Kode sesi tidak ditemukan." }, { status: 404 });
-    if (local.status !== "open") return NextResponse.json({ error: "Sesi sudah ditutup." }, { status: 410 });
-    if (local.startsAt && new Date(local.startsAt).getTime() > Date.now()) return NextResponse.json({ error: `Sesi belum dibuka. Jadwalnya ${new Date(local.startsAt).toLocaleString("id-ID")}.` }, { status: 425 });
+    if (!local) return guestFailure(404, "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola.");
+    if (local.status !== "open") return guestFailure(410, "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia.");
+    if (local.startsAt && new Date(local.startsAt).getTime() > Date.now()) return guestFailure(425, "Sesi belum dibuka sesuai jadwal.");
   }
 
-  const { checkApiRateLimit, getRequestIp } = await import("@/lib/api-rate-limit");
-  const limit = checkApiRateLimit(`guest-session:${getRequestIp(request)}`, 5, 10 * 60 * 1000);
-  if (!limit.allowed) return NextResponse.json({ error: "Terlalu banyak percobaan mendaftar. Coba lagi beberapa menit." }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } });
   const { validateGuestRegistration } = await import("@/lib/class-session");
   const body = await request.json().catch(() => ({}));
   const payloadCode = String(body.code ?? code).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (payloadCode !== code) return NextResponse.json({ ok: false, error: "Kode sesi pada formulir tidak sesuai dengan halaman ini." }, { status: 400 });
-  if (body.consent !== true) return NextResponse.json({ error: "Setujui penggunaan data untuk pendaftaran dan presensi terlebih dahulu." }, { status: 400 });
-  const guest = validateGuestRegistration(body.name, body.whatsapp);
-  if (!guest) return NextResponse.json({ error: "Periksa nama (2–80 karakter) dan pastikan nomor WhatsApp berisi 9–15 digit jika diisi." }, { status: 400 });
+  if (payloadCode !== code) return guestFailure(400, "Kode sesi pada formulir tidak sesuai dengan halaman ini.");
   // RW-code users stay on the account-session path even if their role label changes.
   // Session approval is attached to their existing account token; it must never mint a Guest token.
   const isAccountParticipant = Boolean(current && (current.origin === "warga_kode" || ["member", "peserta", "umum"].includes(current.role)));
-  const participantName = current && (current.origin !== "warga_kode" || current.email) ? current.name : guest.name;
+  const isRegularAccount = Boolean(isAccountParticipant && current?.origin !== "warga_kode");
+  if (!isRegularAccount && body.consent !== true) return guestFailure(400, "Setujui penggunaan data untuk pendaftaran dan presensi terlebih dahulu.");
+  const guest = validateGuestRegistration(isRegularAccount && current ? current.name : body.name, isRegularAccount ? "" : body.whatsapp);
+  if (!guest) return guestFailure(400, isRegularAccount ? "Nama akun belum tersedia. Perbarui profil sebelum bergabung." : "Periksa nama (2–80 karakter) dan pastikan nomor WhatsApp berisi 9–15 digit jika diisi.");
+  const participantName = isRegularAccount && current ? current.name : guest.name;
   if (isAccountParticipant && current) {
     let sessionId = "";
     let title = "";
+    let registrationId: string | undefined;
+    let memberStatus: "pending" | "approved" = "approved";
+    const participantKey = current.origin + ":" + current.id;
     if (supabase) {
-      const { data: target, error: targetError } = await supabase.from("class_sessions").select("id,title,status,starts_at,class_id,require_approval").eq("code", code).maybeSingle();
-      if (targetError || !target || target.status !== "open") return NextResponse.json({ error: "Sesi tidak terbuka atau kode tidak sesuai." }, { status: 410 });
-      if (target.starts_at && new Date(target.starts_at).getTime() > Date.now()) return NextResponse.json({ error: "Sesi belum dibuka sesuai jadwal." }, { status: 425 });
-      sessionId = target.id; title = target.title;
-      const participantKey = `${current.origin}:${current.id}`;
-      const { error: attendanceError } = await supabase.from("class_session_attendance").upsert({ session_id: sessionId, participant_key: participantKey, participant_name: participantName, participant_type: "member", whatsapp: guest.whatsapp || null }, { onConflict: "session_id,participant_key" });
-      if (attendanceError) return NextResponse.json({ error: "Akses sesi aktif, tetapi presensi akun belum tercatat. Coba bergabung kembali." }, { status: 503 });
+      let rpcError: { code?: string; message?: string } | null = null;
+      let memberRow: { registration_id?: string | null; session_id: string; session_title: string; registration_status: string } | null = null;
+      try {
+        const admin = createSupabaseAdminClient();
+        const { data, error } = await admin.rpc("register_class_session_member", {
+          p_code: code,
+          p_user_id: current.email ? (current.authUserId || current.id) : null,
+          p_participant_type: current.origin === "warga_kode" ? "resident" : "regular",
+          p_participant_key: participantKey,
+          p_name: participantName,
+          p_whatsapp: current.origin === "warga_kode" ? (guest.whatsapp || null) : null,
+        });
+        rpcError = error;
+        memberRow = Array.isArray(data) ? data[0] || null : data || null;
+      } catch (error) {
+        const cause = error as { code?: string; message?: string };
+        rpcError = { code: cause.code || "SERVICE_ROLE_UNAVAILABLE", message: cause.message || "Service role client unavailable" };
+      }
+      if (rpcError || !memberRow) {
+        console.error("[class-session member registration] Supabase gagal mencatat peserta", { code: rpcError?.code || "EMPTY_RESULT", message: rpcError?.message || "RPC tidak mengembalikan data" });
+        const message = rpcError?.message || "";
+        const statusCode = message.includes("SESSION_NOT_FOUND") ? 404 : message.includes("SESSION_CLOSED") ? 410 : message.includes("SESSION_NOT_STARTED") ? 425 : message.includes("SESSION_FULL") ? 409 : message.includes("INVALID_PARTICIPANT") ? 400 : 503;
+        const friendly = statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola." : statusCode === 410 ? "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia." : statusCode === 425 ? "Sesi belum dibuka sesuai jadwal." : statusCode === 409 ? "Kuota peserta sesi ini sudah penuh." : statusCode === 400 ? "Nama peserta belum valid. Periksa kembali sebelum mencoba." : "Presensi belum berhasil dicatat. Coba lagi beberapa saat.";
+        return NextResponse.json({ error: friendly }, { status: statusCode });
+      }
+      registrationId = memberRow.registration_id || undefined;
+      sessionId = memberRow.session_id;
+      title = memberRow.session_title;
+      memberStatus = memberRow.registration_status === "pending" ? "pending" : "approved";
     } else {
       const db = await readLocalDb();
       const target = db.classSessions?.find((item) => item.code === code && item.status === "open");
-      if (!target) return NextResponse.json({ error: "Sesi tidak terbuka atau kode tidak sesuai." }, { status: 410 });
-      if (target.startsAt && new Date(target.startsAt).getTime() > Date.now()) return NextResponse.json({ error: "Sesi belum dibuka sesuai jadwal." }, { status: 425 });
-      sessionId = target.id; title = target.title;
+      if (!target) return guestFailure(404, "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola.");
+      if (target.startsAt && new Date(target.startsAt).getTime() > Date.now()) return guestFailure(425, "Sesi belum dibuka sesuai jadwal.");
+      sessionId = target.id;
+      title = target.title;
+      memberStatus = target.requireApproval ? "pending" : "approved";
       const attendance = db.classSessionAttendance ||= [];
-      const participantKey = `${current.origin}:${current.id}`;
-      const existing = attendance.find((row) => row.sessionId === sessionId && row.participantKey === participantKey);
-      if (existing) { existing.participantName = participantName; existing.participantType = "member"; existing.whatsapp = guest.whatsapp || undefined; }
-      else attendance.push({ id: crypto.randomUUID(), sessionId, participantKey, participantName, participantType: "member", whatsapp: guest.whatsapp || undefined, attendedAt: new Date().toISOString() });
+      if (memberStatus === "pending") {
+        const guests = db.classSessionGuests ||= [];
+        let existing = guests.find((item) => item.sessionId === sessionId && item.participantKey === participantKey);
+        if (!existing) {
+          existing = { id: crypto.randomUUID(), sessionId, name: participantName, whatsapp: guest.whatsapp, status: "pending", registeredAt: new Date().toISOString(), participantType: current.origin === "warga_kode" ? "resident" : "regular", participantKey, userId: current.email ? (current.authUserId || current.id) : undefined };
+          guests.push(existing);
+        }
+        registrationId = existing.id;
+      } else {
+        const existing = attendance.find((row) => row.sessionId === sessionId && row.participantKey === participantKey);
+        const attendanceType = current.origin === "warga_kode" ? "resident" : "regular";
+        if (existing) { existing.participantName = participantName; existing.participantType = attendanceType; }
+        else attendance.push({ id: crypto.randomUUID(), sessionId, participantKey, participantName, participantType: attendanceType, attendedAt: new Date().toISOString() });
+      }
       const { writeLocalDb } = await import("@/lib/db"); await writeLocalDb(db);
     }
     let guestClassHref: string | undefined;
-    if (supabase) {
-      const { data: target } = await supabase.from("class_sessions").select("class_id").eq("id", sessionId).maybeSingle();
-      if (target?.class_id) {
-        const { data: klass } = await supabase.from("classes").select("slug,is_published").eq("id", target.class_id).maybeSingle();
-        if (klass?.is_published && klass.slug) guestClassHref = `/kelas/${encodeURIComponent(klass.slug)}`;
+    if (memberStatus === "approved") {
+      if (supabase) {
+        const { data: target } = await supabase.from("class_sessions").select("class_id").eq("id", sessionId).maybeSingle();
+        if (target?.class_id) {
+          const { data: klass } = await supabase.from("classes").select("slug,is_published").eq("id", target.class_id).maybeSingle();
+          if (klass?.is_published && klass.slug) guestClassHref = "/kelas/" + encodeURIComponent(klass.slug);
+        }
+      } else {
+        const db = await readLocalDb();
+        const target = db.classSessions?.find((item) => item.id === sessionId);
+        const klass = db.classes?.find((item) => item.id === target?.classId && item.isPublished);
+        if (klass) guestClassHref = "/kelas/" + encodeURIComponent(klass.slug || klass.id);
       }
-    } else {
-      const db = await readLocalDb();
-      const target = db.classSessions?.find((item) => item.id === sessionId);
-      const klass = db.classes?.find((item) => item.id === target?.classId && item.isPublished);
-      if (klass) guestClassHref = `/kelas/${encodeURIComponent(klass.slug || klass.id)}`;
     }
-    const updatedMember: SessionPayload = { ...current, name: participantName, guestSessionId: sessionId, guestRegistrationId: undefined, guestClassHref };
-    const response = NextResponse.json({ ok: true, status: "approved", sessionId, title, participantType: "account", participantName });
-    updatedMember.lastActivityAt = Date.now();
+    const updatedMember: SessionPayload = { ...current, name: participantName, guestSessionId: sessionId, guestRegistrationId: memberStatus === "pending" ? registrationId : undefined, guestClassHref, lastActivityAt: Date.now() };
+    const response = NextResponse.json({ ok: true, status: memberStatus, sessionId, title, participantType: current.origin === "warga_kode" ? "resident" : "regular", participantName });
     response.cookies.set(SESSION_COOKIE_NAME, encodeSessionToken(updatedMember), sessionCookieOptions(updatedMember, isHttpsRequest(request)));
     return response;
   }
@@ -216,21 +287,22 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
       const message = rpcError?.message || "";
       const diagnostic = rpcError ? { code: rpcError.code, message: rpcError.message, details: rpcError.details, hint: rpcError.hint } : { message: "RPC pendaftaran tidak mengembalikan data." };
       console.error("[class-session guest registration] Supabase RPC failed", { sessionCode: code, ...diagnostic });
-      const friendly = message.includes("SESSION_CLOSED") ? "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia."
-        : message.includes("SESSION_NOT_FOUND") ? "Kode sesi tidak ditemukan. Periksa kembali kode dari tutor."
-          : message.includes("SESSION_FULL") ? "Kuota peserta sesi ini sudah penuh."
-          : message.toLowerCase().includes("whatsapp") ? "Nomor WhatsApp belum dapat digunakan. Periksa kembali nomornya."
-            : "Pendaftaran belum tersimpan karena kendala server. Coba lagi beberapa saat atau hubungi pengurus.";
-      return NextResponse.json({ error: friendly, ...(process.env.NODE_ENV !== "production" ? { diagnostic } : {}) }, { status: rpcError ? 500 : 502 });
+      const statusCode = message.includes("SESSION_CLOSED") ? 410 : message.includes("SESSION_NOT_FOUND") ? 404 : message.includes("SESSION_FULL") ? 409 : message.toLowerCase().includes("whatsapp") ? 400 : rpcError ? 500 : 502;
+      const friendly = statusCode === 410 ? "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia."
+        : statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola."
+          : statusCode === 409 ? "Kuota peserta sesi ini sudah penuh."
+            : statusCode === 400 ? "Nomor WhatsApp belum dapat digunakan. Periksa kembali nomornya."
+              : "Pendaftaran belum tersimpan karena kendala server. Coba lagi beberapa saat atau hubungi pengelola.";
+      return guestFailure(statusCode, friendly);
     } else {
       result = { registrationId: row.registration_id, sessionId: row.session_id, title: row.session_title, status: row.registration_status };
     }
   } else {
     const db = await readLocalDb(); const local = db.classSessions?.find((item) => item.code === code && item.status === "open");
-    if (!local) return NextResponse.json({ error: "Sesi sudah ditutup atau kode tidak ditemukan." }, { status: 400 });
+    if (!local) return guestFailure(404, "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola.");
     const attendance = db.classSessionAttendance ||= []; const guests = db.classSessionGuests ||= [];
     const entryState = resolveGuestEntry(local.status, local.requireApproval);
-    if (entryState === "closed") return NextResponse.json({ error: "Sesi sudah ditutup." }, { status: 400 });
+    if (entryState === "closed") return guestFailure(410, "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia.");
     const status = entryState;
     let existing = guest.whatsapp ? guests.find((item) => item.sessionId === local.id && item.whatsapp === guest.whatsapp) : undefined;
     if (!existing) { existing = { id: crypto.randomUUID(), sessionId: local.id, name: guest.name, whatsapp: guest.whatsapp, status, registeredAt: new Date().toISOString() }; guests.push(existing); }
@@ -280,9 +352,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ ses
 
 export async function POST(request: Request, context: { params: Promise<{ sessionKey: string }> }) {
   const { sessionKey } = await context.params;
-  if (!/^[A-Z0-9]{6}$/i.test(sessionKey)) return NextResponse.json({ error: "Kode sesi tidak valid." }, { status: 404 });
   try {
-    return await joinPublicSession(request, { params: Promise.resolve({ code: sessionKey.toUpperCase() }) });
+    return await joinPublicSession(request, { params: Promise.resolve({ code: sessionKey }) });
   } catch (reason) {
     const diagnostic = reason instanceof Error ? { name: reason.name, message: reason.message } : { message: String(reason) };
     console.error("[class-session guest registration] Request failed", { sessionCode: sessionKey.toUpperCase(), ...diagnostic });

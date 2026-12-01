@@ -39,6 +39,7 @@ function MasukContent() {
   const [umumPassword, setUmumPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loginErrorKind, setLoginErrorKind] = useState<"unregistered" | "password" | "verification" | null>(null);
   const [showWargaPrompt, setShowWargaPrompt] = useState(false);
   const [wargaEmail, setWargaEmail] = useState("");
   const [wargaPassword, setWargaPassword] = useState("");
@@ -50,6 +51,7 @@ function MasukContent() {
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [resendBusy, setResendBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendFeedback, setResendFeedback] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -82,9 +84,14 @@ function MasukContent() {
   async function resendVerification() {
     if (resendBusy || resendCooldown > 0) return;
     setResendBusy(true);
+    setResendFeedback("");
     try {
-      await fetch("/api/auth/resend-verification", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: umumEmail }) });
+      const response = await fetch("/api/auth/resend-verification", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: umumEmail }) });
+      if (!response.ok) throw new Error("Gagal mengirim ulang tautan verifikasi.");
       setResendCooldown(60);
+      setResendFeedback("Jika akun belum diverifikasi, tautan akan dikirim ke email Anda.");
+    } catch {
+      setResendFeedback("Tautan belum dapat dikirim. Periksa koneksi lalu coba lagi.");
     } finally { setResendBusy(false); }
   }
 
@@ -171,6 +178,9 @@ function MasukContent() {
     event.preventDefault();
     setLoading(true);
     setError(null);
+    setLoginErrorKind(null);
+    setVerificationRequired(false);
+    setResendFeedback("");
     try {
       const response = await fetch("/api/auth/member", {
         method: "POST",
@@ -180,7 +190,8 @@ function MasukContent() {
       const result = await response.json();
       if (!response.ok) {
         setVerificationRequired(Boolean(result.verificationRequired));
-        setError(result.error || "Email atau password belum sesuai.");
+        setLoginErrorKind(result.errorKind || null);
+        setError(result.error || "Login belum berhasil. Periksa email dan kata sandi lalu coba lagi.");
         setLoading(false);
         return;
       }
@@ -189,7 +200,8 @@ function MasukContent() {
       router.push(nextUrl.startsWith("/") && !nextUrl.startsWith("//") ? nextUrl : "/kelas");
       router.refresh();
     } catch {
-      setError("Gagal menghubungi server. Coba lagi.");
+      setLoginErrorKind(null);
+      setError("Koneksi bermasalah. Periksa internet lalu coba lagi.");
       setLoading(false);
     }
   }
@@ -201,11 +213,11 @@ function MasukContent() {
           {searchParams.get("registered") === "1" && mode === "umum" && (
             <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-medium text-green-800"><p>Verifikasi email Anda untuk mengaktifkan akun.</p><button type="button" onClick={resendVerification} disabled={resendBusy || resendCooldown > 0} className="mt-2 min-h-11 font-bold underline disabled:opacity-60">{resendBusy ? "Mengirim…" : resendCooldown ? `Kirim ulang (${resendCooldown} detik)` : "Kirim ulang"}</button></div>
           )}
-          {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-800"><p>{error}</p>{verificationRequired && <button type="button" onClick={resendVerification} disabled={resendBusy || resendCooldown > 0} className="mt-2 min-h-11 font-bold underline disabled:opacity-60">{resendBusy ? "Mengirim…" : resendCooldown ? `Kirim ulang (${resendCooldown} detik)` : "Kirim ulang tautan verifikasi"}</button>}</div>}
+          {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-800"><p>{error}</p>{mode === "umum" && loginErrorKind === "unregistered" && <Link href={`/daftar?email=${encodeURIComponent(umumEmail.trim())}`} className="mt-2 inline-flex min-h-11 items-center justify-center rounded-lg bg-[#244b3a] px-4 font-bold text-white hover:bg-[#183b2d]">Daftar</Link>}{mode === "umum" && loginErrorKind === "password" && <Link href={`/lupa-password?email=${encodeURIComponent(umumEmail.trim())}`} className="auth-link mt-2 inline-flex min-h-11 items-center">Lupa kata sandi?</Link>}{mode === "umum" && verificationRequired && <><button type="button" onClick={resendVerification} disabled={resendBusy || resendCooldown > 0} className="mt-2 inline-flex min-h-11 items-center font-bold underline disabled:opacity-60">{resendBusy ? "Mengirim…" : resendCooldown ? `Kirim ulang (${resendCooldown} detik)` : "Kirim ulang tautan verifikasi"}</button>{resendFeedback && <p role="status" className="mt-1 text-sm">{resendFeedback}</p>}</>}</div>}
 
           <div role="tablist" aria-label="Jenis masuk" className="mb-5 grid grid-cols-2 rounded-xl border border-rule bg-white p-1">
-            <button type="button" role="tab" aria-selected={mode === "umum"} onClick={() => { setMode("umum"); setError(null); }} className={`min-h-11 rounded-lg px-3 text-sm font-bold transition-colors ${mode === "umum" ? "bg-[#244b3a] text-white" : "text-[#244b3a] hover:bg-[#f3f5f0]"}`}>Email</button>
-            <button type="button" role="tab" aria-selected={mode === "warga"} onClick={() => { setMode("warga"); setError(null); }} className={`min-h-11 rounded-lg px-3 text-sm font-bold transition-colors ${mode === "warga" ? "bg-[#244b3a] text-white" : "text-[#244b3a] hover:bg-[#f3f5f0]"}`}>Kode Akses</button>
+            <button type="button" role="tab" aria-selected={mode === "umum"} onClick={() => { setMode("umum"); setError(null); setLoginErrorKind(null); setVerificationRequired(false); }} className={`min-h-11 rounded-lg px-3 text-sm font-bold transition-colors ${mode === "umum" ? "bg-[#244b3a] text-white" : "text-[#244b3a] hover:bg-[#f3f5f0]"}`}>Email</button>
+            <button type="button" role="tab" aria-selected={mode === "warga"} onClick={() => { setMode("warga"); setError(null); setLoginErrorKind(null); setVerificationRequired(false); }} className={`min-h-11 rounded-lg px-3 text-sm font-bold transition-colors ${mode === "warga" ? "bg-[#244b3a] text-white" : "text-[#244b3a] hover:bg-[#f3f5f0]"}`}>Kode Akses</button>
           </div>
 
           {mode === "umum" ? (

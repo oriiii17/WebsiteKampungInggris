@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
-import { Users, Play, ArrowRight, Trophy, XCircle, Copy, Check, Sparkles, Award, Crown } from "lucide-react";
+import { Users, Play, ArrowRight, XCircle, Copy, Check } from "lucide-react";
 import confetti from "canvas-confetti";
 import QRCode from "qrcode";
+import FinalResults from "@/components/game/FinalResults";
 
 interface SessionState {
   pin: string; templateTitle: string; hostName: string; status: "lobby" | "question" | "reveal" | "podium" | "closed";
@@ -64,7 +65,7 @@ export default function HostLiveSessionClient({ initialPin, templateTitle }: { i
   useEffect(() => {
     if (state?.status === "podium") {
       const end = Date.now() + 3500;
-      const frame = () => { confetti({ particleCount: 4, angle: 60, spread: 60, origin: { x: 0, y: 0.7 }, colors: ["#14532D", "#F59E0B", "#ffffff"] }); confetti({ particleCount: 4, angle: 120, spread: 60, origin: { x: 1, y: 0.7 }, colors: ["#14532D", "#F59E0B", "#ffffff"] }); if (Date.now() < end) requestAnimationFrame(frame); };
+      const frame = () => { confetti({ particleCount: 4, angle: 60, spread: 60, origin: { x: 0, y: 0.7 }, colors: ["#14532D", "#F59E0B", "#ffffff"], zIndex: 0 }); confetti({ particleCount: 4, angle: 120, spread: 60, origin: { x: 1, y: 0.7 }, colors: ["#14532D", "#F59E0B", "#ffffff"], zIndex: 0 }); if (Date.now() < end) requestAnimationFrame(frame); };
       frame();
     }
   }, [state?.status]);
@@ -116,21 +117,21 @@ export default function HostLiveSessionClient({ initialPin, templateTitle }: { i
   const isChoiceHost = q && (qType === "kuis_live" || (qType === "tebak_gambar" && opts.filter(Boolean).length > 0));
 
   return (
-    <div className="workbook-host flex min-h-screen flex-col bg-paper text-ink">
-      <header className="bg-slate-950/80 border-b border-slate-800/80 backdrop-blur px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div style={state.status === "podium" ? { background: "transparent" } : undefined} className={`workbook-host relative isolate flex flex-col bg-paper text-ink ${state.status === "podium" ? "h-dvh min-h-0 overflow-hidden" : "min-h-screen"}`}>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/80 px-3 py-3 backdrop-blur sm:gap-4 sm:px-6 sm:py-4">
         <div className="flex items-center gap-4">
           <div className="bg-emerald-600 text-white font-mono text-xl sm:text-2xl font-black px-4 py-1.5 rounded-xl shadow ring-2 ring-emerald-400/30">PIN: {state.pin}</div>
           <div><h1 className="text-base sm:text-lg font-bold text-white leading-tight">{state.templateTitle || templateTitle}</h1><p className="text-xs text-slate-400">Host: <span className="text-slate-200 font-semibold">{state.hostName}</span></p></div>
         </div>
-        <div className="flex items-center gap-2 sm:gap-3">
+        {state.status !== "podium" && <div className="flex items-center gap-2 sm:gap-3">
           <button type="button" onClick={() => void copyJoinLink()} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-sm font-semibold text-slate-100 transition-all duration-150 hover:-translate-y-px hover:bg-slate-700 ">{copied ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}<span>{copied ? "✓ Tersalin" : "Salin tautan"}</span></button>
           <button type="button" onClick={closeProjector} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-red-800/70 bg-red-950/70 px-3 text-sm font-semibold text-red-100 transition-all duration-150 hover:-translate-y-px hover:bg-red-900 "><XCircle className="h-4 w-4" /><span>Tutup proyektor</span></button>
-        </div>
+        </div>}
       </header>
 
       {(hostError || closeFallback) && <div className="mx-auto mt-3 w-full max-w-6xl space-y-2 px-4 sm:px-8">{hostError && <p role="status" className="rounded-lg border border-amber-300/40 bg-amber-950/70 px-4 py-3 text-sm text-amber-100">{hostError}</p>}{closeFallback && <p role="status" className="rounded-lg border border-amber-300/40 bg-amber-950/70 px-4 py-3 text-sm text-amber-100">Browser tidak mengizinkan tab ini ditutup otomatis. Tutup tab proyektor ini secara manual.</p>}</div>}
 
-      <main className="mx-auto flex-1 w-full max-w-screen-2xl p-4 sm:p-8">
+      <main className={`mx-auto w-full max-w-screen-2xl ${state.status === "podium" ? "flex min-h-0 flex-1 p-2 sm:p-4" : "flex-1 p-4 sm:p-8"}`}>
         {state.status === "lobby" && (
           <div className="space-y-8 py-4">
             <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -193,22 +194,11 @@ export default function HostLiveSessionClient({ initialPin, templateTitle }: { i
           </div>
         )}
 
-        {state.status === "podium" && (
-          <div className="space-y-8 text-center py-4 animate-[fadeIn_.4s_ease]">
-              <div className="space-y-2"><div className="inline-flex items-center gap-2 rounded-full bg-amber-500/20 border border-amber-500/40 px-4 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest"><Sparkles className="h-4 w-4" /> Hasil Akhir</div><h2 className="text-3xl sm:text-5xl font-black text-white">Selamat Kepada Para Pemenang!</h2><p className="text-slate-400 text-sm">{state.templateTitle} selesai</p></div>
-            <div className="grid grid-cols-3 gap-3 sm:gap-6 max-w-3xl mx-auto items-end pt-6">
-              <div className="flex flex-col items-center animate-[rise_.6s_ease_.1s_both]"><div className="text-xs sm:text-sm font-bold text-slate-200 mb-1 truncate max-w-[120px]">{state.playersList[1]?.name || "—"}</div><div className="text-xs text-amber-300 font-mono mb-2">{state.playersList[1] ? `${state.playersList[1].score} pt` : ""}</div><div className="w-full rounded-t-2xl bg-slate-600 h-28 sm:h-36 flex flex-col items-center justify-center text-white"><Award className="h-7 w-7 mb-1" /><span className="text-2xl font-black">2</span></div></div>
-              <div className="flex flex-col items-center animate-[rise_.7s_ease_both]"><Crown className="h-9 w-9 text-amber-300 animate-bounce mb-1 drop-shadow" /><div className="text-sm sm:text-base font-extrabold text-amber-300 mb-1 truncate max-w-[150px]">{state.playersList[0]?.name || "—"}</div><div className="text-xs sm:text-sm text-amber-200 font-mono font-bold mb-2">{state.playersList[0] ? `${state.playersList[0].score} pt` : ""}</div><div className="w-full rounded-t-2xl bg-gradient-to-t from-amber-600 to-amber-500 h-40 sm:h-52 flex flex-col items-center justify-center text-white shadow-2xl"><Trophy className="h-10 w-10 text-amber-100 mb-1" /><span className="text-4xl font-black">1</span></div></div>
-              <div className="flex flex-col items-center animate-[rise_.6s_ease_.2s_both]"><div className="text-xs sm:text-sm font-bold text-slate-200 mb-1 truncate max-w-[120px]">{state.playersList[2]?.name || "—"}</div><div className="text-xs text-amber-300 font-mono mb-2">{state.playersList[2] ? `${state.playersList[2].score} pt` : ""}</div><div className="w-full rounded-t-2xl bg-amber-900 h-20 sm:h-28 flex flex-col items-center justify-center text-amber-100"><Award className="h-6 w-6 mb-1" /><span className="text-xl font-black">3</span></div></div>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 max-w-2xl mx-auto text-left"><h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider mb-3">Peringkat Seluruh Peserta</h3><div className="divide-y divide-slate-800 max-h-64 overflow-y-auto pr-1">{state.playersList.map((p:any, idx:number)=>(<div key={p.id} className="flex items-center justify-between py-2.5 text-sm"><div className="flex items-center gap-3 min-w-0"><span className="font-mono font-bold text-slate-500 w-7">#{idx+1}</span><span className="font-semibold text-white truncate">{p.name}</span></div><span className="font-mono font-bold text-emerald-400">{p.score} poin</span></div>))}</div></div>
-            <div className="flex justify-center pt-2"><button type="button" onClick={closeProjector} className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-red-800 px-6 py-3 text-sm font-bold text-white transition hover:bg-red-700 "><XCircle className="h-4 w-4" />Tutup proyektor</button></div>
-          </div>
-        )}
+        {state.status === "podium" && <FinalResults title={state.templateTitle || templateTitle} players={state.playersList} hostActions={{ copied, onCopy: () => void copyJoinLink(), onClose: closeProjector }} />}
 
         {state.status === "closed" && (<div className="text-center py-20 space-y-4"><h2 className="text-2xl font-bold text-white">Sesi Kuis Telah Ditutup</h2><p className="text-sm text-slate-300">Terima kasih. Jendela proyektor dapat ditutup.</p><button type="button" onClick={closeProjector} className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-red-800 px-6 py-3 text-sm font-bold text-white transition hover:bg-red-700 "><XCircle className="h-4 w-4" />Tutup proyektor</button></div>)}
       </main>
-      <style jsx global>{`@keyframes fadeIn{from{opacity:0}to{opacity:1}}@keyframes slideUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}@keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}@keyframes rise{from{opacity:0;transform:translateY(24px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}`}</style>
+      <style jsx global>{`@keyframes fadeIn{from{opacity:0}to{opacity:1}}@keyframes slideUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}@keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}`}</style>
     </div>
   );
 }

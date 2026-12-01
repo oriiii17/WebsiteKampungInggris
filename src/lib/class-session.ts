@@ -21,7 +21,7 @@ export interface ClassSessionAttendance {
   sessionId: string;
   participantKey: string;
   participantName: string;
-  participantType: "guest" | "member";
+  participantType: "guest" | "member" | "resident" | "regular";
   guestRegistrationId?: string;
   whatsapp?: string;
   attendedAt: string;
@@ -34,6 +34,9 @@ export interface StoredClassSessionGuest {
   whatsapp: string;
   status: GuestStatus;
   registeredAt: string;
+  participantType?: "guest" | "resident" | "regular";
+  participantKey?: string;
+  userId?: string;
 }
 
 export function normalizeClassCode(value: unknown): string {

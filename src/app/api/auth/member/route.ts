@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHmac } from "node:crypto";
 import {
   encodeSessionToken,
   clearAuthCookies,
@@ -10,18 +11,40 @@ import {
 } from "@/lib/auth";
 import { getActiveSubscriptionForEmail } from "@/lib/db";
 import { SessionPayload } from "@/lib/types";
-import { createPublicSupabaseClient } from "@/lib/supabase";
+import { createPublicSupabaseClient, getSupabaseProjectUrl } from "@/lib/supabase";
 import { checkApiRateLimit, getRequestIp } from "@/lib/api-rate-limit";
+import { checkEmailRateLimit } from "@/lib/email-rate-limit";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { isHttpsRequest } from "@/lib/request-security";
 import { SUPABASE_ACCESS_TOKEN_COOKIE, SUPABASE_REFRESH_TOKEN_COOKIE } from "@/lib/supabase-server";
 
+const LOGIN_LIMIT = 5;
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const LOGIN_WINDOW_SECONDS = LOGIN_WINDOW_MS / 1000;
+
+function rateKey(value: string) {
+  const secret = process.env.APP_SESSION_SECRET?.trim() || "sapen-member-login-rate-limit";
+  return createHmac("sha256", secret).update(value).digest("hex");
+}
+
+async function authEmailExists(admin: ReturnType<typeof createSupabaseAdminClient>, email: string) {
+  let page = 1;
+  let found = false;
+  for (;;) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    found = data.users.some((user) => String(user.email || "").trim().toLowerCase() === email) || found;
+    if (data.users.length < 1000) return found;
+    page += 1;
+  }
+}
+
 export async function POST(req: NextRequest) {
-  const limit = checkApiRateLimit(`member:${getRequestIp(req)}`, 10, 10 * 60 * 1000);
-  if (!limit.allowed) return NextResponse.json({ error: "Terlalu banyak percobaan masuk. Coba lagi nanti." }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } });
   try {
     const body = await req.json();
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
+    const requestIp = getRequestIp(req);
     const previousAccessToken = typeof body.previousAccessToken === "string" ? body.previousAccessToken : "";
     if (body.mode === "register") {
       return NextResponse.json({ error: "Gunakan alur pendaftaran peserta umum." }, { status: 400 });
@@ -34,6 +57,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const emailLimit = checkApiRateLimit(`member-email:${rateKey(email)}`, LOGIN_LIMIT, LOGIN_WINDOW_MS);
+    const ipLimit = checkApiRateLimit(`member-ip:${rateKey(requestIp)}`, LOGIN_LIMIT, LOGIN_WINDOW_MS);
+    if (!emailLimit.allowed || !ipLimit.allowed) {
+      const retryAfterSec = Math.max(emailLimit.retryAfterSec, ipLimit.retryAfterSec);
+      const retryMinutes = Math.max(1, Math.ceil(retryAfterSec / 60));
+      return NextResponse.json({ error: `Terlalu banyak percobaan. Coba lagi dalam ${retryMinutes} menit.` }, { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
+    }
+
+    const adminReady = Boolean(getSupabaseProjectUrl() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
+    let admin: ReturnType<typeof createSupabaseAdminClient> | null = null;
+    if (adminReady) {
+      try { admin = createSupabaseAdminClient(); } catch { admin = null; }
+    }
+    const sharedLimitAllowed = await checkEmailRateLimit(admin, email, requestIp, LOGIN_LIMIT, LOGIN_LIMIT, LOGIN_WINDOW_SECONDS);
+    if (!sharedLimitAllowed) {
+      const retryAfterSec = LOGIN_WINDOW_SECONDS;
+      return NextResponse.json({ error: `Terlalu banyak percobaan. Coba lagi dalam ${Math.ceil(retryAfterSec / 60)} menit.` }, { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
+    }
+
     const authClient = createPublicSupabaseClient();
     if (!authClient) {
       return NextResponse.json({ error: "Layanan login belum tersedia." }, { status: 503 });
@@ -41,15 +83,26 @@ export async function POST(req: NextRequest) {
     const { data: authData, error: authError } = await authClient.auth.signInWithPassword({ email, password });
     if (authError || !authData.user) {
       if (authError?.code === "email_not_confirmed" || authError?.message?.toLowerCase().includes("email not confirmed")) {
-        return NextResponse.json({ error: "Verifikasi email Anda sebelum masuk.", verificationRequired: true }, { status: 403 });
+        return NextResponse.json({ error: "Email belum diverifikasi. Cek kotak masuk atau folder Spam.", errorKind: "verification", verificationRequired: true }, { status: 403 });
       }
-      return NextResponse.json(
-        { error: "Email atau kata sandi belum sesuai." },
-        { status: 401 }
-      );
+      const invalidCredentials = authError?.code === "invalid_credentials" || authError?.message?.toLowerCase().includes("invalid login credentials");
+      if (!invalidCredentials) {
+        console.warn("[auth/member] Login tidak dapat diselesaikan", { code: authError?.code || "AUTH_FAILED" });
+        return NextResponse.json({ error: "Login belum dapat diproses. Periksa koneksi lalu coba lagi." }, { status: 503 });
+      }
+      if (!admin) return NextResponse.json({ error: "Login belum dapat memeriksa status akun. Silakan coba lagi nanti." }, { status: 503 });
+      try {
+        if (!(await authEmailExists(admin, email))) {
+          return NextResponse.json({ error: "Akun belum terdaftar. Silakan daftar terlebih dahulu.", errorKind: "unregistered" }, { status: 404 });
+        }
+      } catch (lookupError) {
+        console.error("[auth/member] Pemeriksaan email gagal", { code: (lookupError as { code?: string })?.code || "AUTH_LOOKUP_FAILED" });
+        return NextResponse.json({ error: "Login belum dapat memeriksa status akun. Silakan coba lagi nanti." }, { status: 503 });
+      }
+      return NextResponse.json({ error: "Kata sandi salah. Coba lagi atau atur ulang kata sandi.", errorKind: "password" }, { status: 401 });
     }
     if (!authData.user.email_confirmed_at) {
-      return NextResponse.json({ error: "Verifikasi email Anda sebelum masuk.", verificationRequired: true }, { status: 403 });
+      return NextResponse.json({ error: "Email belum diverifikasi. Cek kotak masuk atau folder Spam.", errorKind: "verification", verificationRequired: true }, { status: 403 });
     }
 
     const profile = await authClient.from("profiles").select("full_name,role,origin_type").eq("id", authData.user.id).maybeSingle();
@@ -95,8 +148,9 @@ export async function POST(req: NextRequest) {
     }
     return res;
   } catch (err) {
+    console.error("[auth/member] Login gagal diproses", { code: (err as { code?: string })?.code || "LOGIN_FAILED" });
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Gagal memproses akun." },
+      { error: "Login belum dapat diproses. Periksa koneksi lalu coba lagi." },
       { status: 500 }
     );
   }

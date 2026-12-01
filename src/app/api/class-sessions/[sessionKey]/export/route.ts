@@ -29,7 +29,7 @@ export async function GET(request: Request, context: { params: Promise<{ session
     title = session.title;
     rows = (db.classSessionAttendance || []).filter((item) => item.sessionId === id).map((item) => ({ participant_name: item.participantName, participant_type: item.participantType, attended_at: item.attendedAt }));
   }
-  const reportRows = rows.map((row) => [row.participant_name, row.participant_type === "guest" ? "Tamu" : "Warga", new Date(row.attended_at).toLocaleString("id-ID")]);
+  const reportRows = rows.map((row) => [row.participant_name, row.participant_type === "guest" ? "Tamu" : row.participant_type === "resident" ? "Warga" : "Reguler", new Date(row.attended_at).toLocaleString("id-ID")]);
   const safeTitle = title.normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "sesi";
   const format = new URL(request.url).searchParams.get("format") || "csv";
   const filename = `presensi-${safeTitle}-${id}`;
