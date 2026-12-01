@@ -22,7 +22,9 @@ const SHAPES = [
 
 function shuffle<T>(arr: T[]): T[] { const a = [...arr]; for (let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
-export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode = false, guestParticipantId, saveHistory = false, sessionClassHref }: { pin: string; guestMode?: boolean; sessionMode?: boolean; guestParticipantId?: string; saveHistory?: boolean; sessionClassHref?: string }) {
+type SessionReturnContext = Pick<ClassSessionReturnContext, "sessionId" | "code" | "classId" | "classSlug" | "gamePin" | "classHref">;
+
+export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode = false, guestParticipantId, saveHistory = false, sessionReturnContext }: { pin: string; guestMode?: boolean; sessionMode?: boolean; guestParticipantId?: string; saveHistory?: boolean; sessionReturnContext?: SessionReturnContext }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [playerId, setPlayerId] = useState("");
@@ -32,7 +34,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const [closeFallback, setCloseFallback] = useState(false);
   const [scoreHistoryStatus, setScoreHistoryStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [scoreHistoryAttempt, setScoreHistoryAttempt] = useState(0);
-  const [classReturnContext, setClassReturnContext] = useState<ClassSessionReturnContext | null>(null);
+  const [classReturnContext, setClassReturnContext] = useState<SessionReturnContext | ClassSessionReturnContext | null>(sessionReturnContext || null);
   const [state, setState] = useState<SessionState | null>(null);
   const [remainingTime, setRemainingTime] = useState(20);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -71,15 +73,34 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   }
 
   useEffect(() => {
-    setClassReturnContext(getClassSessionReturnContext());
+    const storedContext = getClassSessionReturnContext();
+    if (storedContext?.gamePin === pin) setClassReturnContext(storedContext);
     const raw = sessionStorage.getItem(`sapen_game_${pin}`);
     if (!raw) { router.push(`/game/join?pin=${pin}`); return; }
     try { const p = JSON.parse(raw); setPlayerId(p.playerId); setPlayerName(p.playerName); setGuestMode(initialGuestMode || p.guestMode === true); setScanEntry(p.entry === "scan"); } catch { router.push(`/game/join?pin=${pin}`); }
   }, [initialGuestMode, pin, router]);
 
   useEffect(() => {
-    if (sessionClassHref && /^\/kelas\/[^/?#]+$/.test(sessionClassHref)) setClassReturnContext(getClassSessionReturnContext());
-  }, [sessionClassHref]);
+    if (sessionReturnContext) setClassReturnContext(sessionReturnContext);
+  }, [sessionReturnContext]);
+
+  useEffect(() => {
+    if (state?.status !== "closed") return;
+    let cancelled = false;
+    const context = sessionReturnContext || getClassSessionReturnContext();
+    if (!context || (context.gamePin && context.gamePin !== pin)) return;
+    void fetch(`/api/class-sessions/${encodeURIComponent(context.code)}`, { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data) => {
+        const active = data?.session;
+        const stillActive = active?.id === context.sessionId && active?.status === "open" && active?.registrationStatus === "approved" && active?.classId === context.classId;
+        if (cancelled || stillActive) return;
+        clearClassSessionReturnContext(context.sessionId);
+        setClassReturnContext(null);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [pin, sessionReturnContext, state?.status]);
 
   useEffect(() => {
     const evtSource = new EventSource(`/api/game/live/${pin}/stream`);
@@ -170,11 +191,8 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   };
 
   const returnToSessionClass = async () => {
-    if (sessionClassHref && /^\/kelas\/[^/?#]+$/.test(sessionClassHref)) {
-      router.push(sessionClassHref);
-      return;
-    }
-    const context = getClassSessionReturnContext() || classReturnContext;
+    const storedContext = getClassSessionReturnContext();
+    const context = sessionReturnContext || (storedContext?.gamePin === pin ? storedContext : null) || classReturnContext;
     if (!context) { returnFromGame(); return; }
     try {
       const response = await fetch(`/api/class-sessions/${encodeURIComponent(context.code)}`, { cache: "no-store" });
@@ -345,8 +363,8 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
           players={rankedPlayers}
           currentPlayerId={playerId}
           playerAction={{
-            label: sessionClassHref || classReturnContext ? "Kembali ke kelas" : scanEntry ? "Selesai · tutup halaman" : "Kembali ke beranda",
-            onBack: sessionClassHref || classReturnContext ? () => { void returnToSessionClass(); } : returnFromGame,
+            label: sessionReturnContext || classReturnContext ? "Kembali ke kelas" : "Kembali ke beranda",
+            onBack: sessionReturnContext || classReturnContext ? () => { void returnToSessionClass(); } : () => router.push("/"),
             status: saveHistory && scoreHistoryStatus !== "idle"
               ? scoreHistoryStatus === "saving" ? "Menyimpan skor ke Riwayat Kuis…" : scoreHistoryStatus === "saved" ? "Skor tersimpan di Riwayat Kuis akun Anda." : "Skor belum tersimpan. Periksa koneksi lalu coba lagi."
               : closeFallback ? "Browser tidak mengizinkan halaman ini menutup tab. Silakan tutup tab secara manual." : undefined,

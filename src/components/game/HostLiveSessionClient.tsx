@@ -118,16 +118,16 @@ export default function HostLiveSessionClient({ initialPin, templateTitle }: { i
 
   return (
     <div style={state.status === "podium" ? { background: "transparent" } : undefined} className={`workbook-host relative isolate flex flex-col bg-paper text-ink ${state.status === "podium" ? "h-dvh min-h-0 overflow-hidden" : "min-h-screen"}`}>
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/80 px-3 py-3 backdrop-blur sm:gap-4 sm:px-6 sm:py-4">
+      {state.status !== "podium" && <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/80 px-3 py-3 backdrop-blur sm:gap-4 sm:px-6 sm:py-4">
         <div className="flex items-center gap-4">
           <div className="bg-emerald-600 text-white font-mono text-xl sm:text-2xl font-black px-4 py-1.5 rounded-xl shadow ring-2 ring-emerald-400/30">PIN: {state.pin}</div>
           <div><h1 className="text-base sm:text-lg font-bold text-white leading-tight">{state.templateTitle || templateTitle}</h1><p className="text-xs text-slate-400">Host: <span className="text-slate-200 font-semibold">{state.hostName}</span></p></div>
         </div>
-        {state.status !== "podium" && <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button type="button" onClick={() => void copyJoinLink()} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-sm font-semibold text-slate-100 transition-all duration-150 hover:-translate-y-px hover:bg-slate-700 ">{copied ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}<span>{copied ? "✓ Tersalin" : "Salin tautan"}</span></button>
           <button type="button" onClick={closeProjector} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-red-800/70 bg-red-950/70 px-3 text-sm font-semibold text-red-100 transition-all duration-150 hover:-translate-y-px hover:bg-red-900 "><XCircle className="h-4 w-4" /><span>Tutup proyektor</span></button>
-        </div>}
-      </header>
+        </div>
+      </header>}
 
       {(hostError || closeFallback) && <div className="mx-auto mt-3 w-full max-w-6xl space-y-2 px-4 sm:px-8">{hostError && <p role="status" className="rounded-lg border border-amber-300/40 bg-amber-950/70 px-4 py-3 text-sm text-amber-100">{hostError}</p>}{closeFallback && <p role="status" className="rounded-lg border border-amber-300/40 bg-amber-950/70 px-4 py-3 text-sm text-amber-100">Browser tidak mengizinkan tab ini ditutup otomatis. Tutup tab proyektor ini secara manual.</p>}</div>}
 

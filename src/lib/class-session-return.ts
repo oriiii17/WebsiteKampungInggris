@@ -6,15 +6,18 @@ export type ClassSessionReturnContext = {
   code: string;
   classId: string;
   classSlug?: string;
+  gamePin?: string;
   classHref: string;
   expiresAt: number;
 };
 
-export function saveClassSessionReturnContext(input: Pick<ClassSessionReturnContext, "sessionId" | "code" | "classId" | "classSlug">) {
+export function saveClassSessionReturnContext(input: Pick<ClassSessionReturnContext, "sessionId" | "code" | "classId" | "classSlug"> & { gamePin?: string | null }) {
   if (typeof window === "undefined" || !input.sessionId || !input.code || !input.classId) return;
   const classSegment = input.classSlug || input.classId;
   const classHref = `/kelas/${encodeURIComponent(classSegment)}`;
-  const context: ClassSessionReturnContext = { ...input, classHref, expiresAt: Date.now() + CONTEXT_MAX_AGE_MS };
+  const existing = getClassSessionReturnContext();
+  const gamePin = input.gamePin === undefined && existing?.sessionId === input.sessionId ? existing.gamePin : input.gamePin || undefined;
+  const context: ClassSessionReturnContext = { ...input, gamePin, classHref, expiresAt: Date.now() + CONTEXT_MAX_AGE_MS };
   try { window.sessionStorage.setItem(CLASS_SESSION_RETURN_CONTEXT_KEY, JSON.stringify(context)); } catch { /* Storage can be unavailable in private browsing. */ }
 }
 

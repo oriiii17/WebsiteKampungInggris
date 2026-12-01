@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { clearAuthBrowserStorage } from "@/lib/session-sync";
-import { clearClassSessionReturnContext, saveClassSessionReturnContext } from "@/lib/class-session-return";
+import { clearClassSessionReturnContext, getClassSessionReturnContext, saveClassSessionReturnContext } from "@/lib/class-session-return";
 
 type PublicSession = { id: string; code: string; title: string; status: string; requireApproval?: boolean; canAttendAsMember?: boolean; canEditSessionName?: boolean; participantKind?: "resident" | "regular" | "guest"; registrationStatus?: string; viewerType?: "guest" | "regular" | "visitor" | "staff"; staffHref?: string; classId?: string; classTitle?: string; classSlug?: string; startsAt?: string; activeGamePin?: string | null; participantName?: string };
 const inputClass = "mt-1.5 min-h-12 w-full rounded-lg border border-[#b8aa8e] bg-[#fdf9f0] px-3 py-2 text-sm text-[#20251f] placeholder:text-[#625f54] focus:border-[#244b3a] focus:outline-none focus:ring-2 focus:ring-[#244b3a]/20";
@@ -32,7 +32,10 @@ function syncClassReturnContext(session: PublicSession | null) {
   if (session.status === "closed") {
     clearClassSessionReturnContext(session.id);
   } else if (session.status === "open" && session.registrationStatus === "approved" && session.classId) {
-    saveClassSessionReturnContext({ sessionId: session.id, code: session.code, classId: session.classId, classSlug: session.classSlug });
+    saveClassSessionReturnContext({ sessionId: session.id, code: session.code, classId: session.classId, classSlug: session.classSlug, gamePin: session.activeGamePin });
+  } else {
+    const existing = getClassSessionReturnContext();
+    if (existing) clearClassSessionReturnContext(existing.sessionId);
   }
 }
 
@@ -191,7 +194,7 @@ export default function ClassSessionJoinClient({ code }: { code: string }) {
       window.dispatchEvent(new Event("sapen:session-registration-updated"));
       setSession((current) => current ? { ...current, registrationStatus: data.status, canAttendAsMember: false, participantKind: data.participantType === "resident" ? "resident" : "regular", activeGamePin: data.activeGamePin || null, participantName: data.participantName || cleanName } : current);
       if (data.status === "approved" && session?.status === "open" && session.classId) {
-        saveClassSessionReturnContext({ sessionId: session.id, code: session.code, classId: session.classId, classSlug: session.classSlug });
+        saveClassSessionReturnContext({ sessionId: session.id, code: session.code, classId: session.classId, classSlug: session.classSlug, gamePin: data.activeGamePin || null });
       }
       announceParticipation(data.status === "approved" ? "approved" : "waiting");
       if (data.status === "pending") setNotice(data.participantType === "account" || data.participantType === "member" || data.participantType === "regular" || data.participantType === "resident" ? "Permintaan diterima. Pengurus akan menyetujui akses sebelum sesi dibuka untukmu." : "Pendaftaran diterima. Pengurus akan memeriksa permintaanmu sebelum akses sesi dibuka.");
