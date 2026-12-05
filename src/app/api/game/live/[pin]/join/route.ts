@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   checkPinRateLimit,
+  joinPlayerToSession,
   recordPinFailure,
   sanitizeSessionForClient,
 } from "@/lib/game-session";
