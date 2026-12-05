@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession, isAdminSession } from "@/lib/auth";
+import { getSessionWithGuestContext, isAdminSession } from "@/lib/auth";
 import { getClassByIdOrSlug, getUserEnrollments, readClassModuleFile } from "@/lib/db";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
+import { getApprovedActiveClassSession } from "@/lib/active-class-session";
 
 export async function GET(
   req: NextRequest,
@@ -13,7 +14,7 @@ export async function GET(
   const mod = (cls.modules || []).find((m) => m.id === moduleId);
   if (!mod) return new NextResponse("Modul tidak ditemukan.", { status: 404 });
 
-  const session = await getServerSession();
+  const session = await getSessionWithGuestContext();
   const isAdmin = isAdminSession(session);
   if (!cls.isPublished && !isAdmin) return new NextResponse("Kelas belum dipublikasikan.", { status: 404 });
   if (mod.status !== "terbit" && !isAdmin) return new NextResponse("Materi belum diterbitkan.", { status: 404 });
@@ -21,6 +22,10 @@ export async function GET(
   if (!hasAccess && session?.email) {
     const enrs = await getUserEnrollments(session.email);
     hasAccess = enrs.some((e) => e.classId === cls.id);
+  }
+  if (!hasAccess) {
+    const activeSession = await getApprovedActiveClassSession(session);
+    hasAccess = activeSession?.classId === cls.id;
   }
   if (!hasAccess) return new NextResponse("Akses ditolak.", { status: 403 });
 

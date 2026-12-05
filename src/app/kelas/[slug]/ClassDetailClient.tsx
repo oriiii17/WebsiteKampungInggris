@@ -15,10 +15,12 @@ interface Props {
   includedModules: ModuleItem[];
   isEnrolled: boolean;
   sessionUser: SessionPayload | null;
+  sessionAccessTitle?: string;
+  sessionAccessIsGuest?: boolean;
   independentGameCount: number;
 }
 
-export default function ClassDetailClient({ classItem, includedModules, isEnrolled, sessionUser, independentGameCount }: Props) {
+export default function ClassDetailClient({ classItem, includedModules, isEnrolled, sessionUser, sessionAccessTitle, sessionAccessIsGuest, independentGameCount }: Props) {
   const router = useRouter();
   const [practiceOpen, setPracticeOpen] = useState(false);
   const [practiceGames, setPracticeGames] = useState<GameBlueprint[]>([]);
@@ -33,9 +35,9 @@ export default function ClassDetailClient({ classItem, includedModules, isEnroll
   const [accessRevoked, setAccessRevoked] = useState(false);
   const resolvedSession = sessionUser;
   const [hasClassAccess, setHasClassAccess] = useState(isEnrolled);
-  const isGuest = resolvedSession?.role === "guest" || resolvedSession?.origin === "guest";
+  const isGuest = resolvedSession?.role === "guest" || resolvedSession?.origin === "guest" || sessionAccessIsGuest === true;
   const isWarga = resolvedSession?.origin === "warga_kode";
-  const inClassSession = Boolean(resolvedSession?.guestSessionId);
+  const inClassSession = Boolean(sessionAccessTitle);
   const watchAccountAccess = Boolean(resolvedSession?.email && !inClassSession && !isWarga && hasClassAccess);
 
   useEffect(() => {
@@ -131,7 +133,7 @@ export default function ClassDetailClient({ classItem, includedModules, isEnroll
 
   return (
     <div className="space-y-8">
-      {inClassSession ? <div className="space-y-2"><Link href="/" aria-disabled={leavingAsGuest} onClick={(event) => { event.preventDefault(); if (!leavingAsGuest) void leaveClassSession(); }} className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-rule bg-white px-4 py-2 text-sm font-bold text-leaf transition hover:bg-leaf-soft ${leavingAsGuest ? "pointer-events-none opacity-60" : ""}`}><ArrowLeft className="h-4 w-4" />{leavingAsGuest ? "Kembali…" : "Kembali ke Beranda"}</Link>{leaveGuestError && <p role="alert" className="text-sm font-semibold text-[#943520]">{leaveGuestError}</p>}</div> : !isGuest && <Link href="/kelas" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#244b3a] bg-white px-4 py-2 text-sm font-bold text-[#183b2d] transition hover:bg-[#e8eee5]"><ArrowLeft className="h-4 w-4" />Kembali ke Kelas</Link>}
+      {inClassSession && isGuest ? <div className="space-y-2"><Link href="/" aria-disabled={leavingAsGuest} onClick={(event) => { event.preventDefault(); if (!leavingAsGuest) void leaveClassSession(); }} className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-rule bg-white px-4 py-2 text-sm font-bold text-leaf transition hover:bg-leaf-soft ${leavingAsGuest ? "pointer-events-none opacity-60" : ""}`}><ArrowLeft className="h-4 w-4" />{leavingAsGuest ? "Kembali…" : "Kembali ke Beranda"}</Link>{leaveGuestError && <p role="alert" className="text-sm font-semibold text-[#943520]">{leaveGuestError}</p>}</div> : !isGuest && <Link href="/kelas" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#244b3a] bg-white px-4 py-2 text-sm font-bold text-[#183b2d] transition hover:bg-[#e8eee5]"><ArrowLeft className="h-4 w-4" />Kembali ke Kelas</Link>}
 
       {accessRevoked && <div className="fixed inset-0 z-[1200] grid place-items-center bg-[#14271e]/65 p-4"><section role="alertdialog" aria-modal="true" aria-labelledby="access-revoked-title" className="w-full max-w-md rounded-2xl border border-[#d2c5ad] bg-white p-6 shadow-2xl"><h2 id="access-revoked-title" className="font-display text-2xl font-bold text-[#183b2d]">Akses kelas dicabut</h2><p className="mt-3 text-sm leading-6 text-[#3d4038]">Akses kelas {classItem.title} telah dicabut.</p><button type="button" autoFocus onClick={() => { setAccessRevoked(false); router.refresh(); }} className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-lg bg-[#244b3a] px-5 text-sm font-bold text-white">Oke</button></section></div>}
 
@@ -144,6 +146,7 @@ export default function ClassDetailClient({ classItem, includedModules, isEnroll
           <h1 className="mt-3 break-words text-4xl sm:text-5xl">{classItem.title}</h1>
           {classItem.subtitle && <p className="mt-2 text-base font-bold text-leaf">{classItem.subtitle}</p>}
           <p className="mt-4 w-full break-words text-base leading-7 text-body">{classItem.description}</p>
+          {sessionAccessTitle && <div className="mt-5 rounded-xl border border-[#b8c9b6] bg-[#f4f8f2] p-4 text-sm leading-6 text-[#244b3a]"><p>Anda mengikuti sesi ‘{sessionAccessTitle}’. Akses kelas dibuka selama sesi berlangsung.</p>{sessionAccessIsGuest && <Link href="/daftar" className="mt-2 inline-flex min-h-11 items-center font-bold text-[#183b2d] underline underline-offset-4">Buat akun untuk menyimpan akses</Link>}</div>}
           <div className="mt-7 flex flex-wrap gap-x-5 gap-y-3 border-t border-rule pt-5 text-sm text-body">
             <span className="inline-flex items-center gap-2"><BookOpen className="h-4 w-4 text-leaf" />{publishedModules.length} Bab</span>
             {!practiceCountLoading && !practiceCountError && practiceCount > 0 && <span className="inline-flex items-center gap-2"><Gamepad2 className="h-4 w-4 text-earth" />{practiceCount} Latihan Mandiri</span>}

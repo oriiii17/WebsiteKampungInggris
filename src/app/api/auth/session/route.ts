@@ -16,6 +16,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { SessionPayload } from "@/lib/types";
 import { isHttpsRequest } from "@/lib/request-security";
 import { getGuestApprovalStatus } from "@/lib/guest-approval";
+import { clearClassSessionAccessCookie, getClassSessionAccessContext } from "@/lib/class-session-access";
+import { getApprovedActiveClassSession } from "@/lib/active-class-session";
 
 function canEditAccount(session: SessionPayload) {
   if (["admin", "pengurus", "developer"].includes(session.role)) return true;
@@ -34,11 +36,28 @@ export async function GET(req: Request) {
     return NextResponse.json({ hasAccess }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   }
   if (scope === "attendance") {
-    const session = (await getServerSession()) || await getGuestServerSession();
-    const approvalStatus = session?.guestSessionId
-      ? await getGuestApprovalStatus(session)
-      : null;
-    return NextResponse.json({ session, approvalStatus }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    const currentSession = (await getServerSession()) || await getGuestServerSession();
+    const accessCookie = await getClassSessionAccessContext();
+    const activeAccess = accessCookie ? await getApprovedActiveClassSession(currentSession) : null;
+    const matchesAccess = Boolean(accessCookie && activeAccess && activeAccess.sessionId === accessCookie.guestSessionId);
+    const session = matchesAccess && accessCookie && activeAccess
+      ? currentSession
+        ? { ...currentSession, guestSessionId: activeAccess.sessionId, guestRegistrationId: currentSession.guestRegistrationId || accessCookie.guestRegistrationId }
+        : {
+            id: accessCookie.id,
+            name: accessCookie.name,
+            role: "guest" as const,
+            origin: "guest" as const,
+            lastActivityAt: accessCookie.lastActivityAt,
+            guestSessionId: activeAccess.sessionId,
+            guestRegistrationId: accessCookie.guestRegistrationId,
+            watermarkText: accessCookie.watermarkText,
+          }
+      : currentSession;
+    const approvalStatus = matchesAccess ? "approved" : session?.guestSessionId ? await getGuestApprovalStatus(session) : null;
+    const response = NextResponse.json({ session, approvalStatus }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+    if (accessCookie && !matchesAccess) clearClassSessionAccessCookie(response, isHttpsRequest(req));
+    return response;
   }
   if (scope === "guest") {
     const guestSession = await getGuestServerSession();
@@ -86,6 +105,7 @@ export async function PATCH(req: Request) {
       const res = NextResponse.json({ ok: true, session: updated });
       updated.lastActivityAt = Date.now();
       res.cookies.set(SESSION_COOKIE_NAME, encodeSessionToken(updated), sessionCookieOptions(updated, isHttpsRequest(req)));
+      clearClassSessionAccessCookie(res, isHttpsRequest(req));
       return res;
     }
 

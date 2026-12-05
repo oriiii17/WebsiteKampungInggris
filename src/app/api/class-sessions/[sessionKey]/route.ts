@@ -8,6 +8,7 @@ import type { NextRequest } from "next/server";
 import { resolveGuestEntry } from "@/lib/class-session";
 import { closeExpiredClassSessions } from "@/lib/close-expired-class-sessions";
 import { getApiRateLimitStatus, getRequestIp, recordApiRateLimitFailure } from "@/lib/api-rate-limit";
+import { clearClassSessionAccessCookie, getClassSessionAccessContext, setClassSessionAccessCookie } from "@/lib/class-session-access";
 
 async function getPublicSession(request: NextRequest, context: { params: Promise<{ code: string }> }) {
   await closeExpiredClassSessions();
@@ -198,10 +199,31 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
       }
       if (rpcError || !memberRow) {
         const { data: failedSession } = await supabase.from("class_sessions").select("id").eq("code", code).maybeSingle();
-        console.error("[RPC register_class_session_member] gagal", { id: memberRow?.session_id ?? failedSession?.id ?? null, result: rpcError ? "error" : "empty", code: rpcError?.code || "EMPTY_RESULT" });
         const message = rpcError?.message || "";
-        const statusCode = message.includes("SESSION_NOT_FOUND") ? 404 : message.includes("SESSION_CLOSED") ? 410 : message.includes("SESSION_NOT_STARTED") ? 425 : message.includes("SESSION_FULL") ? 409 : message.includes("AUTH_REQUIRED") || message.includes("AUTH_SESSION_REQUIRED") || message.includes("UNAUTHORIZED") ? 403 : message.includes("INVALID_PARTICIPANT") ? 400 : 503;
-        const friendly = statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola." : statusCode === 410 ? "Sesi sudah ditutup." : statusCode === 425 ? "Sesi belum dibuka sesuai jadwal." : message.includes("SESSION_FULL") ? "Kuota sesi penuh." : statusCode === 403 ? "Anda tidak punya izin mendaftar pada sesi ini." : statusCode === 400 ? "Nama peserta belum valid. Periksa kembali sebelum mencoba." : "Presensi belum berhasil dicatat. Coba lagi beberapa saat.";
+        const diagnosticMessage = message
+          .replace(/Key \([^)]+\)=\([^)]*\)/gi, "Key ([kolom])=([disamarkan])")
+          .replace(/'[^']*'/g, "'[disamarkan]'")
+          .slice(0, 240);
+        console.error("[RPC register_class_session_member] gagal", {
+          id: memberRow?.session_id ?? failedSession?.id ?? null,
+          result: rpcError ? "error" : "empty",
+          code: rpcError?.code || "EMPTY_RESULT",
+          message: diagnosticMessage || "RPC tidak mengembalikan data.",
+        });
+        const exception = `${rpcError?.code || ""} ${message}`.toUpperCase();
+        const statusCode = exception.includes("SESSION_NOT_FOUND") ? 404
+          : exception.includes("SESSION_CLOSED") ? 410
+            : exception.includes("SESSION_NOT_STARTED") ? 425
+              : exception.includes("SESSION_FULL") ? 409
+                : exception.includes("AUTH_REQUIRED") || exception.includes("AUTH_SESSION_REQUIRED") || exception.includes("UNAUTHORIZED") ? 403
+                  : exception.includes("INVALID_PARTICIPANT") ? 400 : 503;
+        const friendly = statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola."
+          : statusCode === 410 ? "Sesi sudah ditutup."
+            : statusCode === 425 ? "Sesi belum dimulai."
+              : statusCode === 409 ? "Kuota sesi penuh."
+                : statusCode === 403 ? "Anda tidak punya izin mendaftar pada sesi ini."
+                  : statusCode === 400 ? "Data peserta tidak valid. Periksa kembali nama Anda."
+                    : "Presensi belum berhasil dicatat. Coba lagi beberapa saat.";
         return NextResponse.json({ error: friendly }, { status: statusCode });
       }
       registrationId = memberRow.registration_id || undefined;
@@ -250,6 +272,7 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
     }
     const updatedMember: SessionPayload = { ...current, name: participantName, guestSessionId: sessionId, guestRegistrationId: memberStatus === "pending" ? registrationId : undefined, guestClassHref, lastActivityAt: Date.now() };
     const response = NextResponse.json({ ok: true, status: memberStatus, sessionId, title, participantType: current.origin === "warga_kode" ? "resident" : "regular", participantName });
+    if (memberStatus === "approved") setClassSessionAccessCookie(response, { sessionId, participantKey, participantType: current.origin === "warga_kode" ? "resident" : "regular", userId: current.authUserId }, isHttpsRequest(request));
     response.cookies.set(SESSION_COOKIE_NAME, encodeSessionToken(updatedMember), sessionCookieOptions(updatedMember, isHttpsRequest(request)));
     return response;
   }
@@ -341,6 +364,7 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
     }
   }
   const response = NextResponse.json({ ok: true, title: result.title, status: result.status, sessionId: result.sessionId, activeGamePin, participantName: guest.name }, { status: 200 });
+  if (result.status === "approved") setClassSessionAccessCookie(response, { sessionId: result.sessionId, registrationId: result.registrationId, participantKey: `guest:${result.registrationId}`, participantType: "guest" }, isHttpsRequest(request));
   response.cookies.set(GUEST_SESSION_COOKIE_NAME, encodeSessionToken(guestSession), guestSessionCookieOptions(isHttpsRequest(request)));
   return response;
 }
@@ -349,7 +373,25 @@ import { DELETE as deleteTutorSession, GET as getTutorSession, PATCH as updateTu
 
 export async function GET(request: NextRequest, context: { params: Promise<{ sessionKey: string }> }) {
   const { sessionKey } = await context.params;
-  if (/^[A-Z0-9]{6}$/i.test(sessionKey)) return getPublicSession(request, { params: Promise.resolve({ code: sessionKey }) });
+  if (/^[A-Z0-9]{6}$/i.test(sessionKey)) {
+    const response = await getPublicSession(request, { params: Promise.resolve({ code: sessionKey }) });
+    const session = await getSessionWithGuestContext();
+    const accessCookie = await getClassSessionAccessContext();
+    if (session?.guestSessionId || accessCookie) {
+      const { getApprovedActiveClassSession } = await import("@/lib/active-class-session");
+      const access = await getApprovedActiveClassSession(session);
+      if (access) {
+        if (session) {
+          const participantType = session.role === "guest" ? "guest" : session.origin === "warga_kode" ? "resident" : "regular";
+          const participantKey = session.role === "guest" && session.guestRegistrationId ? `guest:${session.guestRegistrationId}` : `${session.origin}:${session.id}`;
+          setClassSessionAccessCookie(response, { sessionId: access.sessionId, registrationId: session.guestRegistrationId, participantKey, participantType, userId: session.authUserId }, isHttpsRequest(request));
+        } else if (accessCookie) {
+          setClassSessionAccessCookie(response, { sessionId: access.sessionId, registrationId: accessCookie.guestRegistrationId, participantKey: accessCookie.classSessionParticipantKey || accessCookie.id, participantType: accessCookie.classSessionParticipantType || "guest", userId: accessCookie.authUserId }, isHttpsRequest(request));
+        }
+      } else clearClassSessionAccessCookie(response, isHttpsRequest(request));
+    }
+    return response;
+  }
   return getTutorSession(request, { params: Promise.resolve({ id: sessionKey }) });
 }
 

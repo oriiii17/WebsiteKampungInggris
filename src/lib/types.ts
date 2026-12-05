@@ -68,6 +68,9 @@ export interface SessionPayload {
   guestRegistrationId?: string;
   guestSessionId?: string;
   guestClassHref?: string;
+  classSessionAccess?: boolean;
+  classSessionParticipantKey?: string;
+  classSessionParticipantType?: "guest" | "resident" | "regular";
 }
 
 export interface SyllabusItem {

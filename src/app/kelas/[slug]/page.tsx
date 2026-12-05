@@ -44,10 +44,11 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ sl
   ]);
   const hasOwnedAccess = enrollments.some((enrollment) => enrollment.classId === classItem.id);
   const hasWargaCodeAccessOutsideSession = session?.origin === "warga_kode" && !session.guestSessionId;
+  const sessionAccess = activeSessionClass?.classId === classItem.id ? activeSessionClass : null;
   const isEnrolled = Boolean(isAdminSession(session)
     || hasWargaCodeAccessOutsideSession
     || hasOwnedAccess
-    || activeSessionClass?.classId === classItem.id);
+    || sessionAccess);
 
   return <div className="pt-8 pb-[calc(var(--bottom-nav-h,64px)+150px)] sm:pt-12 md:pb-24 lg:py-14">
     <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
@@ -56,6 +57,8 @@ export default async function ClassDetailPage({ params }: { params: Promise<{ sl
         includedModules={[]}
         isEnrolled={isEnrolled}
         sessionUser={session}
+        sessionAccessTitle={sessionAccess?.title}
+        sessionAccessIsGuest={sessionAccess?.participantType === "guest"}
         independentGameCount={0}
       />
     </div>
