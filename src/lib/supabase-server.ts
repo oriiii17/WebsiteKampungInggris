@@ -6,12 +6,12 @@ import { createSupabaseAdminClient } from "./supabase/admin";
 export const SUPABASE_ACCESS_TOKEN_COOKIE = "sapen_supabase_access";
 export const SUPABASE_REFRESH_TOKEN_COOKIE = "sapen_supabase_refresh";
 
-/** Prefer the server-only service key. Otherwise carry the verified admin JWT into RLS. */
-export async function getSupabaseServerClient(): Promise<SupabaseClient | null> {
+/** Prefer the server-only service key, unless a RPC must evaluate auth.uid() for the signed-in user. */
+export async function getSupabaseServerClient(options: { userSession?: boolean } = {}): Promise<SupabaseClient | null> {
   const url = getSupabaseProjectUrl();
   if (!url) return null;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (serviceKey) return createSupabaseAdminClient();
+  if (!options.userSession && serviceKey) return createSupabaseAdminClient();
   const config = getSupabasePublicConfig();
   if (!config) return null;
 

@@ -7,7 +7,6 @@ import { isHttpsRequest } from "@/lib/request-security";
 import type { NextRequest } from "next/server";
 import { resolveGuestEntry } from "@/lib/class-session";
 import { closeExpiredClassSessions } from "@/lib/close-expired-class-sessions";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getApiRateLimitStatus, getRequestIp, recordApiRateLimitFailure } from "@/lib/api-rate-limit";
 
 async function getPublicSession(request: NextRequest, context: { params: Promise<{ code: string }> }) {
@@ -179,8 +178,11 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
       let rpcError: { code?: string; message?: string } | null = null;
       let memberRow: { registration_id?: string | null; session_id: string; session_title: string; registration_status: string } | null = null;
       try {
-        const admin = createSupabaseAdminClient();
-        const { data, error } = await admin.rpc("register_class_session_member", {
+        const userSessionClient = current.origin === "warga_kode"
+          ? supabase
+          : await getSupabaseServerClient({ userSession: true });
+        if (!userSessionClient) throw Object.assign(new Error("Authenticated Supabase session unavailable"), { code: "AUTH_SESSION_REQUIRED" });
+        const { data, error } = await userSessionClient.rpc("register_class_session_member", {
           p_code: code,
           p_user_id: current.email ? (current.authUserId || current.id) : null,
           p_participant_type: current.origin === "warga_kode" ? "resident" : "regular",
@@ -195,10 +197,11 @@ async function joinPublicSession(request: Request, context: { params: Promise<{ 
         rpcError = { code: cause.code || "SERVICE_ROLE_UNAVAILABLE", message: cause.message || "Service role client unavailable" };
       }
       if (rpcError || !memberRow) {
-        console.error("[class-session member registration] Supabase gagal mencatat peserta", { code: rpcError?.code || "EMPTY_RESULT", message: rpcError?.message || "RPC tidak mengembalikan data" });
+        const { data: failedSession } = await supabase.from("class_sessions").select("id").eq("code", code).maybeSingle();
+        console.error("[RPC register_class_session_member] gagal", { id: memberRow?.session_id ?? failedSession?.id ?? null, result: rpcError ? "error" : "empty", code: rpcError?.code || "EMPTY_RESULT" });
         const message = rpcError?.message || "";
-        const statusCode = message.includes("SESSION_NOT_FOUND") ? 404 : message.includes("SESSION_CLOSED") ? 410 : message.includes("SESSION_NOT_STARTED") ? 425 : message.includes("SESSION_FULL") ? 409 : message.includes("INVALID_PARTICIPANT") ? 400 : 503;
-        const friendly = statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola." : statusCode === 410 ? "Sesi sudah ditutup. Pendaftaran tidak lagi tersedia." : statusCode === 425 ? "Sesi belum dibuka sesuai jadwal." : statusCode === 409 ? "Kuota peserta sesi ini sudah penuh." : statusCode === 400 ? "Nama peserta belum valid. Periksa kembali sebelum mencoba." : "Presensi belum berhasil dicatat. Coba lagi beberapa saat.";
+        const statusCode = message.includes("SESSION_NOT_FOUND") ? 404 : message.includes("SESSION_CLOSED") ? 410 : message.includes("SESSION_NOT_STARTED") ? 425 : message.includes("SESSION_FULL") ? 409 : message.includes("AUTH_REQUIRED") || message.includes("AUTH_SESSION_REQUIRED") || message.includes("UNAUTHORIZED") ? 403 : message.includes("INVALID_PARTICIPANT") ? 400 : 503;
+        const friendly = statusCode === 404 ? "Kode sesi tidak ditemukan. Periksa kembali kode dari pengelola." : statusCode === 410 ? "Sesi sudah ditutup." : statusCode === 425 ? "Sesi belum dibuka sesuai jadwal." : message.includes("SESSION_FULL") ? "Kuota sesi penuh." : statusCode === 403 ? "Anda tidak punya izin mendaftar pada sesi ini." : statusCode === 400 ? "Nama peserta belum valid. Periksa kembali sebelum mencoba." : "Presensi belum berhasil dicatat. Coba lagi beberapa saat.";
         return NextResponse.json({ error: friendly }, { status: statusCode });
       }
       registrationId = memberRow.registration_id || undefined;

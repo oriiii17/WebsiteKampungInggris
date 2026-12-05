@@ -68,8 +68,38 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ ok: true });
     }
     if (body.action === "approve" && typeof body.registrationId === "string") {
-      const { data, error } = await supabase.rpc("approve_class_session_guest", { p_registration_id: body.registrationId, p_session_id: id });
-      if (error || data !== true) return NextResponse.json({ error: "Peserta belum dapat disetujui. Periksa kuota sesi." }, { status: 409 });
+      const userClient = await getSupabaseServerClient({ userSession: true });
+      if (!userClient) return NextResponse.json({ error: "Sesi login tidak tersedia. Masuk kembali lalu coba lagi." }, { status: 401 });
+      const { data, error } = await userClient.rpc("approve_class_session_guest", { p_registration_id: body.registrationId, p_session_id: id });
+      if (error || data !== true) {
+        const errorText = error?.message || "";
+        const [{ data: currentSession }, { data: registration }, { count: attendanceCount }] = await Promise.all([
+          supabase.from("class_sessions").select("status,capacity").eq("id", id).maybeSingle(),
+          supabase.from("class_session_guests").select("id,status").eq("id", body.registrationId).eq("session_id", id).maybeSingle(),
+          supabase.from("class_session_attendance").select("id", { count: "exact", head: true }).eq("session_id", id),
+        ]);
+        const failure = errorText.includes("SESSION_FULL") || (currentSession?.capacity != null && (attendanceCount || 0) >= currentSession.capacity)
+          ? "full"
+          : errorText.includes("SESSION_CLOSED") || currentSession?.status !== "open"
+            ? "closed"
+            : errorText.includes("REGISTRATION_ALREADY_PROCESSED") || !registration || registration.status !== "pending"
+              ? "processed"
+              : "permission";
+        console.error("[RPC approve_class_session_guest] gagal", {
+          id,
+          registrationId: body.registrationId,
+          result: error ? "error" : String(data),
+          code: error?.code || failure.toUpperCase(),
+        });
+        const response = failure === "full"
+          ? { error: "Kuota sesi penuh.", code: "SESSION_FULL" }
+          : failure === "closed"
+            ? { error: "Sesi sudah ditutup.", code: "SESSION_CLOSED" }
+            : failure === "processed"
+              ? { error: "Pendaftaran ini sudah diproses.", code: "REGISTRATION_ALREADY_PROCESSED" }
+              : { error: "Anda tidak punya izin menyetujui peserta ini.", code: "NOT_AUTHORIZED" };
+        return NextResponse.json(response, { status: failure === "full" ? 409 : failure === "closed" ? 410 : failure === "processed" ? 409 : 403 });
+      }
       return NextResponse.json({ ok: true });
     }
     if (body.action === "reject" && typeof body.registrationId === "string") {
