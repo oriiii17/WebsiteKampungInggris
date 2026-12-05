@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clearAuthCookies, encodeSessionToken, SESSION_COOKIE_NAME, sessionCookieOptions, revokeSupabaseSession } from "@/lib/auth";
 import { createPublicSupabaseClient } from "@/lib/supabase";
-import { checkApiRateLimit, clearApiRateLimit, getRequestIp } from "@/lib/api-rate-limit";
+import { getRequestIp } from "@/lib/api-rate-limit";
+import { getIpFailureLimitStatus, rateLimitResponse, recordIpFailure } from "@/lib/ip-failure-rate-limit";
 import { isHttpsRequest } from "@/lib/request-security";
 import type { SessionPayload } from "@/lib/types";
 import { SUPABASE_ACCESS_TOKEN_COOKIE } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 type VerifiedCode = { id: string; label: string; rt_rw: string; holder_type: "keluarga" | "individu" };
 
@@ -18,14 +20,12 @@ function normalizeCode(value: unknown): string {
   return "";
 }
 
-export async function POST(req: NextRequest) {
-  const ip = getRequestIp(req);
-  const key = `warga-access:${ip}`;
-  const limit = checkApiRateLimit(key, 5, 10 * 60 * 1000);
-  if (!limit.allowed) return NextResponse.json({ error: "Terlalu banyak percobaan kode. Coba lagi beberapa menit." }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } });
-
+async function handleWargaLogin(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Data kode akses tidak dapat dibaca. Periksa kembali lalu coba lagi." }, { status: 400 });
+    }
     const previousAccessToken = typeof body.previousAccessToken === "string" ? body.previousAccessToken : "";
     const code = normalizeCode(body.code);
     if (!code) return NextResponse.json({ error: "Masukkan kode warga lama enam karakter atau kode baru berformat AWALAN-RW-RT." }, { status: 400 });
@@ -64,13 +64,13 @@ export async function POST(req: NextRequest) {
       lastActivityAt: Date.now(),
       role: "peserta",
       origin: "warga_kode",
+      participantDeviceToken: crypto.randomUUID(),
       codeUsed: code,
       rtRw: verified.rt_rw,
       ...(rwLabel === "RW 06" || rwLabel === "RW 07" || rwLabel === "RW 08" ? { rw: rwLabel } : {}),
       watermarkText: `${name} · ${verified.rt_rw || "Warga Sapen"}`,
     };
 
-    clearApiRateLimit(key);
     const response = NextResponse.json({ ok: true, session });
     await revokeSupabaseSession(req, undefined, previousAccessToken);
     clearAuthCookies(response, req);
@@ -79,6 +79,28 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (error) {
     console.error("[auth/warga-rw] Request failed", error);
-    return NextResponse.json({ error: "Permintaan login tidak dapat diproses. Periksa kode lalu coba lagi." }, { status: 400 });
+    return NextResponse.json({ error: "Server belum dapat memproses login. Coba lagi beberapa saat." }, { status: 500 });
   }
+}
+
+export async function POST(req: NextRequest) {
+  const ip = getRequestIp(req);
+  let limiter: SupabaseClient | null = null;
+  try { limiter = createSupabaseAdminClient(); } catch { /* Process-local fallback keeps the route available. */ }
+  const scope = "warga-access";
+  const limit = await getIpFailureLimitStatus(limiter, scope, ip);
+  if (!limit.allowed) {
+    const result = rateLimitResponse(limit.retryAfterSec);
+    return NextResponse.json({ error: result.error }, { status: 429, headers: { "Retry-After": String(result.retryAfterSec) } });
+  }
+
+  const response = await handleWargaLogin(req);
+  if (response.status >= 400 && response.status < 500) {
+    const recorded = await recordIpFailure(limiter, scope, ip);
+    if (!recorded.allowed) {
+      const result = rateLimitResponse(recorded.retryAfterSec);
+      return NextResponse.json({ error: result.error }, { status: 429, headers: { "Retry-After": String(result.retryAfterSec) } });
+    }
+  }
+  return response;
 }

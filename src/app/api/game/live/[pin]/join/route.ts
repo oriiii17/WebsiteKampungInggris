@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import {
   checkPinRateLimit,
-  joinPlayerToSession,
   recordPinFailure,
   sanitizeSessionForClient,
 } from "@/lib/game-session";
 import { getSupabaseServerClient } from "@/lib/supabase-server";
-import { loadLiveGame, persistLiveGame } from "@/lib/live-game-store";
+import { loadLiveGame } from "@/lib/live-game-store";
 
 export async function POST(
   req: Request,
@@ -52,11 +51,9 @@ export async function POST(
     }
     if (!data?.ok) return NextResponse.json({ ok: false, error: data?.error || "Sesi tidak ditemukan atau sudah ditutup." }, { status: 400 });
     playerId = data.playerId || playerId;
-    await loadLiveGame(pin);
-    const result = joinPlayerToSession(pin, playerName, playerId, avatarId, data.team === "saffron" ? "saffron" : "forest");
-    if (!result.ok || !result.session) return NextResponse.json({ ok: false, error: result.error || "Gagal bergabung." }, { status: 400 });
-    await persistLiveGame(result.session);
-    return NextResponse.json({ ok: true, playerId, playerName, avatarId, team: data.team, session: sanitizeSessionForClient(result.session) });
+    const joinedSession = await loadLiveGame(pin);
+    if (!joinedSession || !joinedSession.players[playerId]) return NextResponse.json({ ok: false, error: "Data peserta belum tersimpan. Coba bergabung kembali." }, { status: 503 });
+    return NextResponse.json({ ok: true, playerId, playerName, avatarId, team: data.team, session: sanitizeSessionForClient(joinedSession) });
   }
 
   const result = joinPlayerToSession(pin, playerName, playerId, avatarId);

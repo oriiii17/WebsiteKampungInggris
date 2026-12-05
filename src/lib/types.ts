@@ -53,6 +53,9 @@ export type AccessOrigin = "admin" | "tutor" | "guest" | "warga_kode" | "luar_la
 export interface SessionPayload {
   id: string;
   authUserId?: string;
+  participantDeviceToken?: string;
+  wargaLegacyParticipantName?: string;
+  wargaLegacyParticipantDeviceToken?: string;
   lastActivityAt?: number;
   name: string;
   email?: string;

@@ -44,11 +44,16 @@ export async function POST(req: Request) {
     if (!isAdminSession(session)) {
       return NextResponse.json({ ok: false, error: "Hanya pengajar/admin yang berwenang membuka sesi kuis live." }, { status: 403 });
     }
+    const liveStore = await getSupabaseServerClient();
+    if (!liveStore && process.env.VERCEL) {
+      return NextResponse.json({ ok: false, error: "Penyimpanan kuis live belum tersedia di server." }, { status: 503 });
+    }
     const body = await req.json().catch(() => ({}));
     const gameId = String(body.gameId || body.templateId || "");
     if (!gameId.trim()) return NextResponse.json({ ok: false, error: "Pilih game yang sudah tersimpan di Kelola Game, lalu coba lagi." }, { status: 400 });
     const classSessionId = typeof body.classSessionId === "string" ? body.classSessionId : "";
     let game = null as GameRecord | null;
+    let blueprintSnapshot: GameBlueprint | null = null;
     let gameStatus: GameBlueprint["status"] | null = null;
     let gameDestination: GameBlueprint["destination"] | null = null;
     if (body.source === "blueprint") {
@@ -65,6 +70,7 @@ export async function POST(req: Request) {
         blueprint = (await readLocalDb()).gameBlueprints?.find((entry) => entry.id === gameId && (entry.status === "published" || entry.status === "session")) || null;
       }
       if (blueprint) {
+        blueprintSnapshot = blueprint;
         gameStatus = blueprint.status;
         gameDestination = normalizeGameDestination(blueprint.destination) || (blueprint.status === "session" ? "session" : null);
         game = blueprintToLiveGame(blueprint);
@@ -122,7 +128,9 @@ export async function POST(req: Request) {
         status: "lobby",
         current_question_index: 0,
         total_questions: gameSession.totalQuestions,
-        game_snapshot: { title: game.title, kind: game.kind, questions: gameSession.questions, liveState: gameSession },
+        question_started_at: null,
+        blueprint_snapshot: blueprintSnapshot,
+        game_snapshot: { title: game.title, kind: game.kind, questions: gameSession.questions },
       });
       if (error) {
         console.error("[game/live/create] Supabase", { code: error.code, message: error.message, details: error.details, hint: error.hint });

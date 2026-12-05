@@ -38,6 +38,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
   const [state, setState] = useState<SessionState | null>(null);
   const [remainingTime, setRemainingTime] = useState(20);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [answerReady, setAnswerReady] = useState(false);
   const [showFullQuestion, setShowFullQuestion] = useState(false);
   const [lastPoints, setLastPoints] = useState<number | null>(null);
   const [lastCorrect, setLastCorrect] = useState<boolean | null>(null);
@@ -110,6 +111,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
         setState(data);
         if (data.status === "question" && data.currentQuestionIndex !== currentQIndexRef.current) {
           currentQIndexRef.current = data.currentQuestionIndex;
+          setAnswerReady(false);
           setHasSubmitted(false); setLastPoints(null); setLastCorrect(null); setFlash(null);
           setSelectedOption(null); setSelectedOptions([]); setTextAnswer(""); setPairSel({});
           const q = data.currentQuestion;
@@ -130,6 +132,13 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
     const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
   }, [state?.status, state?.questionStartedAt, state?.timeLimitSec]);
+
+  useEffect(() => {
+    if (!state || state.status !== "question") { setAnswerReady(false); return; }
+    setAnswerReady(false);
+    const timer = window.setTimeout(() => setAnswerReady(true), 400);
+    return () => window.clearTimeout(timer);
+  }, [state?.status, state?.currentQuestionIndex]);
 
   useEffect(() => {
     if (!state || state.status !== "reveal" || !state.currentQuestion) return;
@@ -250,7 +259,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
         </div>
       </header>}
 
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
         {state.status === "lobby" && (
           <div className="flex h-full min-h-0 flex-col items-center justify-center space-y-4 overflow-auto p-3 text-center animate-[fadeIn_.4s_ease] sm:space-y-5 sm:p-6">
             <div className="h-24 w-24 rounded-3xl bg-emerald-600/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-300 animate-pulse shadow-[0_0_40px_rgba(16,185,129,.25)]"><Gamepad2 className="h-12 w-12" /></div>
@@ -260,10 +269,10 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
         )}
 
         {state.status === "question" && q && (
-          <div className="grid h-full min-h-0 grid-rows-[minmax(144px,30%)_minmax(0,1fr)] gap-2">
+          <div className="grid h-full min-h-0 grid-rows-[minmax(min(9rem,28dvh),32%)_minmax(0,1fr)] gap-3 px-1">
             <section aria-label="Soal dan waktu" className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5">
               <div className="px-1">
-                <div className="flex h-8 items-center justify-between gap-3 text-base font-bold text-slate-200 sm:text-lg"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span role="timer" aria-label={`Sisa waktu ${remainingTime} detik`} className={`tabular-nums text-2xl font-black sm:text-3xl ${remainingTime <= 5 ? "animate-pulse text-red-400 motion-reduce:animate-none" : "text-emerald-300"}`}>{remainingTime}s</span></div>
+                <div className="flex min-h-9 items-center justify-between gap-3 text-base font-bold text-slate-200 sm:text-lg"><span>Soal {state.currentQuestionIndex + 1} / {state.totalQuestions}</span><span role="timer" aria-label={`Sisa waktu ${remainingTime} detik`} className={`tabular-nums text-[clamp(1.5rem,4vh,2rem)] font-black ${remainingTime <= 5 ? "animate-pulse text-red-400 motion-reduce:animate-none" : "text-emerald-300"}`}>{remainingTime}s</span></div>
                 <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-slate-700"><div className={`h-full rounded-full transition-[width] duration-200 ${remainingTime <= 5 ? "bg-red-400" : "bg-emerald-400"}`} style={{ width: `${Math.max(0, Math.min(100, (remainingTime / (state.timeLimitSec || 20)) * 100))}%` }} /></div>
               </div>
               <div className="flex min-h-0 items-center justify-center gap-2 overflow-hidden rounded-xl border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-center text-white">
@@ -280,27 +289,38 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
               </div>
             </section>
 
-            {!hasSubmitted ? (
+            {isChoice ? (
+              <div className="flex min-h-0 flex-col gap-3">
+                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-4 gap-3 [@media(min-height:48rem)]:grid-cols-2 [@media(min-height:48rem)]:grid-rows-2">
+                  {(q.options||[]).slice(0,4).map((opt:string, idx:number) => {
+                    if (opt == null) return null;
+                    const btn = SHAPES[idx];
+                    const active = isMulti ? selectedOptions.includes(idx) : selectedOption===idx;
+                    const isLongAnswer = String(opt).length > 40;
+                    return (
+                      <button key={idx} type="button" disabled={!answerReady || hasSubmitted} onClick={() => {
+                        if (!answerReady || hasSubmitted) return;
+                        if (isMulti) {
+                          const nextSelection = selectedOptions.includes(idx) ? selectedOptions.filter((value) => value !== idx) : [...selectedOptions, idx];
+                          setSelectedOptions(nextSelection);
+                          const requiredChoices = Array.isArray(q.correctIndexes) && q.correctIndexes.length > 0 ? q.correctIndexes.length : 1;
+                          if (nextSelection.length === requiredChoices) void submit({ optionIndexes: nextSelection });
+                        }
+                        else { setSelectedOption(idx); void submit({ optionIndex: idx }); }
+                      }} className={`${btn.bg} ${active?"ring-4 ring-white/80":""} flex min-h-16 min-w-0 items-center gap-3 rounded-xl p-3 text-white shadow-lg transition focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-white touch-manipulation disabled:cursor-not-allowed disabled:opacity-80 [@media(min-height:48rem)]:flex-col [@media(min-height:48rem)]:justify-center [@media(min-height:48rem)]:gap-2 [@media(min-height:48rem)]:rounded-2xl [@media(min-height:48rem)]:p-3`}>
+                        <btn.Icon aria-hidden="true" className="h-9 w-9 shrink-0 stroke-[3] text-white sm:h-10 sm:w-10 [@media(min-height:48rem)]:h-[clamp(2.5rem,7vh,4.5rem)] [@media(min-height:48rem)]:w-[clamp(2.5rem,7vh,4.5rem)]" />
+                        <span className={`line-clamp-3 min-w-0 text-left font-extrabold leading-tight [overflow-wrap:anywhere] [@media(min-height:48rem)]:text-center ${isLongAnswer ? "text-[clamp(1.125rem,2vw,1.5rem)]" : "text-[clamp(1.25rem,2.5vw,1.75rem)]"}`}>{opt || `Opsi ${idx+1}`}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {isMulti && !hasSubmitted && <p className="min-h-6 shrink-0 text-center text-sm font-semibold text-slate-200">Pilih {Math.max(1, q.correctIndexes?.length || 1)} jawaban yang sesuai.</p>}
+              </div>
+            ) : !hasSubmitted ? (
               <div className="flex min-h-0 flex-col gap-2">
-                {isChoice && (
-                  <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-4 gap-2 landscape:grid-cols-2 landscape:grid-rows-2 md:grid-cols-2 md:grid-rows-2 md:gap-3">
-                    {(q.options||[]).slice(0,4).map((opt:string, idx:number) => {
-                      if (opt == null) return null;
-                      const btn = SHAPES[idx];
-                      const active = isMulti ? selectedOptions.includes(idx) : selectedOption===idx;
-                      const isLongAnswer = String(opt).length > 40;
-                      return (
-                        <button key={idx} type="button" onClick={() => { if(isMulti){ setSelectedOptions(s=> s.includes(idx)? s.filter(x=>x!==idx): [...s,idx]); } else { setSelectedOption(idx); } }} className={`${btn.bg} ${active?"ring-4 ring-white/80":""} flex min-h-0 min-w-0 items-center justify-start gap-3 rounded-xl p-2.5 text-white shadow-lg transition focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-white landscape:flex-col landscape:justify-center landscape:gap-1 md:flex-col md:justify-center md:gap-1 md:rounded-2xl md:p-3`}>
-                          <btn.Icon aria-hidden="true" className="h-9 w-9 shrink-0 stroke-[3] text-white sm:h-10 sm:w-10 landscape:h-10 landscape:w-10 md:h-[clamp(2.5rem,7vh,4.5rem)] md:w-[clamp(2.5rem,7vh,4.5rem)]" />
-                          <span className={`line-clamp-3 min-w-0 text-left font-extrabold leading-tight landscape:text-center md:text-center ${isLongAnswer ? "text-[clamp(1.125rem,2vw,1.5rem)]" : "text-[clamp(1.25rem,2.5vw,2.75rem)]"}`}>{opt || `Opsi ${idx+1}`}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
                 {(qType === "tebak_kata" || qType === "duel_kata_cepat" || qType === "kata_hilang" || (qType === "tebak_gambar" && !isChoice)) && (
                   <div className="space-y-2">
-                    <input value={textAnswer} onChange={e=>setTextAnswer(e.target.value)} placeholder="Ketik jawabanmu..." className="w-full rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-white focus:outline-none focus:border-emerald-400"/>
+                    <input disabled={!answerReady} value={textAnswer} onChange={e=>setTextAnswer(e.target.value)} placeholder="Ketik jawabanmu..." className="w-full rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-white focus:outline-none focus:border-emerald-400"/>
                   </div>
                 )}
                 {qType === "pasangkan_kata" && (
@@ -308,7 +328,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
                     {lefts.map((l:string)=> (
                       <div key={l} className="flex items-center gap-2">
                         <div className="flex-1 rounded-lg bg-slate-800 px-3 py-2 text-xs font-bold text-white border border-slate-700">{l}</div>
-                        <select value={pairSel[l]||""} onChange={e=>setPairSel(s=>({...s,[l]:e.target.value}))} className="flex-1 rounded-lg border border-slate-600 bg-slate-900 px-2 py-2 text-xs text-white">
+                        <select disabled={!answerReady} value={pairSel[l]||""} onChange={e=>setPairSel(s=>({...s,[l]:e.target.value}))} className="min-h-12 flex-1 rounded-lg border border-slate-600 bg-slate-900 px-2 py-2 text-sm text-white">
                           <option value="">Pilih pasangan</option>
                           {rights.map((r:any)=> <option key={r} value={r}>{r}</option>)}
                         </select>
@@ -327,17 +347,16 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
                     </div>
                   </div>
                 )}
-                <button type="button" disabled={isChoice ? (isMulti? selectedOptions.length===0 : selectedOption==null) : (qType==="pasangkan_kata"? lefts.some((l:string)=>!pairSel[l]) : (qType==="susun_kalimat"? wordOrder.length===0 : textAnswer.trim().length===0))} onClick={()=>{
-                  if (isChoice) { if(isMulti) submit({ optionIndexes: selectedOptions }); else submit({ optionIndex: selectedOption }); }
-                  else if (qType === "pasangkan_kata") submit({ pairs: lefts.map((l:string)=>({left:l,right:pairSel[l]||""})) });
+                <button type="button" disabled={!answerReady || (qType==="pasangkan_kata"? lefts.some((l:string)=>!pairSel[l]) : (qType==="susun_kalimat"? wordOrder.length===0 : textAnswer.trim().length===0))} onClick={()=>{
+                  if (qType === "pasangkan_kata") submit({ pairs: lefts.map((l:string)=>({left:l,right:pairSel[l]||""})) });
                   else if (qType === "susun_kalimat") submit({ words: wordOrder, textAnswer: wordOrder.join(" ") });
                   else submit({ textAnswer });
-                }} className="inline-flex h-12 min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#14532D] px-4 text-sm font-extrabold text-white disabled:opacity-40"><Send className="h-4 w-4"/>Kirim Jawaban</button>
+                }} className="sticky bottom-0 inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#14532D] px-4 text-base font-extrabold text-white disabled:opacity-40 touch-manipulation"><Send className="h-4 w-4"/>Periksa jawaban</button>
               </div>
             ) : (
               <div className="flex min-h-0 flex-col items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-slate-900/80 p-3 text-center">
                 <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400"><CheckCircle2 className="h-6 w-6" /></div>
-                <div><h3 className="text-lg font-bold text-white">Jawaban Terkirim!</h3><p className="text-sm text-slate-300">Menunggu host membuka jawaban...</p></div>
+                <div><h3 className="text-lg font-bold text-white">Jawaban Terkirim!</h3><p className="text-sm text-slate-300">Menunggu pemain lain.</p></div>
               </div>
             )}
           </div>
@@ -378,7 +397,7 @@ export default function PlayerLiveGameClient({ pin, guestMode: initialGuestMode 
       </main>
 
       {state.status !== "podium" && <div aria-live="polite" className="flex h-12 min-h-12 shrink-0 items-center justify-center border-t border-slate-700 bg-slate-950/90 px-3 text-center text-sm font-semibold text-slate-200">
-        {state.status === "question" ? (hasSubmitted ? "Jawaban terkirim · Menunggu host" : remainingTime === 0 ? "Waktu menjawab habis" : "Pilih jawaban sebelum waktu habis") : state.status === "lobby" ? "Menunggu host memulai kuis" : state.status === "reveal" ? "Menunggu host melanjutkan" : state.status === "closed" ? "Sesi kuis ditutup" : "Kuis selesai"}
+        {state.status === "question" ? (hasSubmitted ? "Jawaban terkirim. Menunggu pemain lain." : remainingTime === 0 ? "Waktu menjawab habis" : answerReady ? "Sentuh satu jawaban untuk mengirim." : "Soal siap sebentar lagi…") : state.status === "lobby" ? "Menunggu host memulai kuis" : state.status === "reveal" ? "Menunggu host melanjutkan" : state.status === "closed" ? "Sesi kuis ditutup" : "Kuis selesai"}
       </div>}
 
       {showFullQuestion && q && <div className="fixed inset-0 z-[110] grid place-items-center bg-[#10251c]/80 p-4" role="presentation" onKeyDown={(event) => { if (event.key === "Escape") setShowFullQuestion(false); }} onMouseDown={(event) => { if (event.target === event.currentTarget) setShowFullQuestion(false); }}>

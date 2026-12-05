@@ -16,41 +16,42 @@ export async function loadLiveGame(pinValue: string): Promise<LiveGameSession | 
     return getLiveSession(pin);
   }
 
-  const { data, error } = await supabase.from("game_sessions").select("id,pin,game_id,host_user_id,host_name,status,current_question_index,total_questions,game_snapshot,created_at,updated_at").eq("pin", pin).maybeSingle();
+  const { data, error } = await supabase.from("game_sessions").select("id,pin,game_id,host_user_id,host_name,status,current_question_index,total_questions,game_snapshot,blueprint_snapshot,question_started_at,created_at,updated_at").eq("pin", pin).maybeSingle();
   if (error) throw new Error(`Sesi kuis gagal dibaca (${error.code || "Supabase"}).`);
   if (!data) return null;
 
   const snapshot = data.game_snapshot && typeof data.game_snapshot === "object" ? data.game_snapshot as Record<string, unknown> : {};
+  const blueprint = data.blueprint_snapshot && typeof data.blueprint_snapshot === "object" ? data.blueprint_snapshot as Record<string, unknown> : {};
   const saved = snapshot.liveState && typeof snapshot.liveState === "object" ? snapshot.liveState as Partial<LiveGameSession> : null;
-  const players = saved?.players && typeof saved.players === "object" ? saved.players : {};
   const session: LiveGameSession = {
     pin,
     gameId: String(data.game_id || saved?.gameId || ""),
     gameKind: saved?.gameKind || (snapshot.kind as LiveGameSession["gameKind"]) || "kuis_live",
     templateId: saved?.templateId || String(data.game_id || ""),
-    templateTitle: saved?.templateTitle || String(snapshot.title || "Kuis"),
+    templateTitle: saved?.templateTitle || String(snapshot.title || blueprint.title || "Kuis"),
     hostId: saved?.hostId || String(data.host_user_id || ""),
     hostName: String(data.host_name || saved?.hostName || "Host Sapen English"),
     status: data.status as LiveGameSession["status"],
     currentQuestionIndex: Number(data.current_question_index ?? saved?.currentQuestionIndex ?? 0),
     totalQuestions: Number(data.total_questions ?? saved?.totalQuestions ?? 0),
-    questionStartedAt: Number(saved?.questionStartedAt || 0),
-    players: players as Record<string, PlayerSession>,
-    questions: Array.isArray(saved?.questions) ? saved.questions : Array.isArray(snapshot.questions) ? snapshot.questions as LiveGameSession["questions"] : [],
+    questionStartedAt: Date.parse(String(data.question_started_at || "")) || Number(saved?.questionStartedAt || 0),
+    players: {},
+    questions: Array.isArray(snapshot.questions) ? snapshot.questions as LiveGameSession["questions"] : Array.isArray(saved?.questions) ? saved.questions : [],
     createdAt: Date.parse(String(data.created_at || "")) || Number(saved?.createdAt || Date.now()),
     lastActive: Date.parse(String(data.updated_at || "")) || Number(saved?.lastActive || Date.now()),
   };
 
-  const { data: rows, error: playersError } = await supabase.from("game_session_players").select("id,player_name,score,avatar_id,team,joined_at").eq("session_id", data.id);
+  const { data: rows, error: playersError } = await supabase.from("game_session_players").select("id,player_name,score,avatar_id,team,joined_at,last_answer,last_answer_question_index,streak").eq("session_id", data.id);
   if (playersError) throw new Error(`Peserta kuis gagal dibaca (${playersError.code || "Supabase"}).`);
-  for (const row of rows || []) if (!session.players[row.id]) session.players[row.id] = {
+  for (const row of rows || []) session.players[row.id] = {
     id: row.id,
     name: row.player_name,
     score: Number(row.score || 0),
-    streak: 0,
+    streak: Number(row.streak || 0),
     avatarId: row.avatar_id || "leaf",
     team: row.team || "forest",
     connectedAt: Date.parse(row.joined_at || "") || Date.now(),
+    ...(row.last_answer && typeof row.last_answer === "object" && Number(row.last_answer_question_index) === session.currentQuestionIndex ? { lastAnswer: row.last_answer as PlayerSession["lastAnswer"] } : {}),
   };
   return restoreLiveSession(session);
 }
@@ -66,7 +67,7 @@ export async function persistLiveGame(session: LiveGameSession) {
   const { data, error } = await supabase.from("game_sessions").update({
     status: session.status,
     current_question_index: session.currentQuestionIndex,
-    game_snapshot: { title: session.templateTitle, kind: session.gameKind, questions: session.questions, liveState: session },
+    question_started_at: session.questionStartedAt ? new Date(session.questionStartedAt).toISOString() : null,
     updated_at: new Date().toISOString(),
   }).eq("pin", normalizePin(session.pin)).select("id").maybeSingle();
   if (error) throw new Error(`Sesi kuis gagal disimpan (${error.code || "Supabase"}).`);
@@ -79,6 +80,9 @@ export async function persistLiveGame(session: LiveGameSession) {
       session_id: data.id,
       player_name: player.name,
       score: player.score,
+      streak: player.streak,
+      last_answer: player.lastAnswer || null,
+      last_answer_question_index: player.lastAnswer?.questionIndex ?? null,
       avatar_id: player.avatarId,
       team: player.team,
     })), { onConflict: "session_id,id" });

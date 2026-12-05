@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { SessionPayload } from "./types";
+import { getSessionIdleLimitMs, isPrivilegedSession, SESSION_IDLE_LIMIT_MS } from "./session-timeout";
+export { SESSION_IDLE_LIMIT_MS };
+export { PRIVILEGED_SESSION_IDLE_LIMIT_MS, SESSION_IDLE_WARNING_LEAD_MS } from "./session-timeout";
 
 const SESSION_COOKIE_NAME = "sapen_session";
 const SUPABASE_ACCESS_TOKEN_COOKIE = "sapen_supabase_access";
 export const GUEST_SESSION_COOKIE_NAME = "sapen_guest_session";
-export const SESSION_IDLE_LIMIT_MS = 90 * 60 * 1000;
 const SUPABASE_REFRESH_TOKEN_COOKIE = "sapen_supabase_refresh";
 const AUTH_COOKIE_NAMES = new Set([SESSION_COOKIE_NAME, GUEST_SESSION_COOKIE_NAME, SUPABASE_ACCESS_TOKEN_COOKIE, SUPABASE_REFRESH_TOKEN_COOKIE, "sapen_admin_session", "supabase.auth.token", "supabase-auth-token"]);
 let ephemeralSessionSecret: string | null = null;
@@ -31,13 +33,13 @@ export function encodeSessionToken(payload: SessionPayload): string {
 }
 
 export function sessionCookieOptions(session: SessionPayload, secure: boolean) {
-  const privileged = session.role === "admin" || session.role === "pengurus" || session.role === "developer" || session.role === "tutor" || session.origin === "admin" || session.origin === "tutor";
+  const privileged = isPrivilegedSession(session);
   return {
     httpOnly: true,
     sameSite: "lax" as const,
     path: "/",
     secure,
-    ...(privileged ? {} : { maxAge: Math.floor(SESSION_IDLE_LIMIT_MS / 1000) }),
+    ...(privileged ? {} : { maxAge: Math.floor(getSessionIdleLimitMs(session) / 1000) }),
   };
 }
 
@@ -46,8 +48,8 @@ export function guestSessionCookieOptions(secure: boolean) {
 }
 
 export function supabaseAccessCookieOptions(session: SessionPayload, secure: boolean) {
-  const privileged = session.role === "admin" || session.role === "pengurus" || session.role === "developer" || session.role === "tutor" || session.origin === "admin" || session.origin === "tutor";
-  return { httpOnly: true, sameSite: "lax" as const, path: "/", secure, ...(privileged ? {} : { maxAge: Math.floor(SESSION_IDLE_LIMIT_MS / 1000) }) };
+  const privileged = isPrivilegedSession(session);
+  return { httpOnly: true, sameSite: "lax" as const, path: "/", secure, ...(privileged ? {} : { maxAge: Math.floor(getSessionIdleLimitMs(session) / 1000) }) };
 }
 
 export function supabaseRefreshCookieOptions(session: SessionPayload, secure: boolean) {
@@ -129,7 +131,7 @@ export async function getServerSession(): Promise<SessionPayload | null> {
   if (!raw) return null;
   const current = decodeSessionToken(raw);
   const now = Date.now();
-  if (!current || current.role === "guest" || current.origin === "guest" || !current.lastActivityAt || now - current.lastActivityAt > SESSION_IDLE_LIMIT_MS) {
+  if (!current || current.role === "guest" || current.origin === "guest" || !current.lastActivityAt || now - current.lastActivityAt > getSessionIdleLimitMs(current)) {
     for (const cookie of cookieStore.getAll()) {
       if (isAuthCookieName(cookie.name)) try { cookieStore.set(cookie.name, "", { httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production", maxAge: 0, expires: new Date(0) }); } catch { /* Server component cookie stores are read-only. */ }
     }
@@ -147,7 +149,7 @@ export async function getGuestServerSession(): Promise<SessionPayload | null> {
   const session = decodeSessionToken(cookieStore.get(GUEST_SESSION_COOKIE_NAME)?.value);
   if (!session || session.role !== "guest" || session.origin !== "guest") return null;
   const now = Date.now();
-  if ((session.expiresAt && Date.parse(session.expiresAt) <= now) || !session.lastActivityAt || now - session.lastActivityAt > SESSION_IDLE_LIMIT_MS) {
+  if ((session.expiresAt && Date.parse(session.expiresAt) <= now) || !session.lastActivityAt || now - session.lastActivityAt > getSessionIdleLimitMs(session)) {
     try { cookieStore.set(GUEST_SESSION_COOKIE_NAME, "", { httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production", maxAge: 0, expires: new Date(0) }); } catch { /* Server component cookie stores are read-only. */ }
     return null;
   }
@@ -169,7 +171,7 @@ export async function getSessionExpiryStatus(): Promise<{ expired: boolean; admi
   const raw = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   const session = decodeSessionToken(raw);
   const now = Date.now();
-  const expired = Boolean(raw && (!session || !session.lastActivityAt || now - session.lastActivityAt > SESSION_IDLE_LIMIT_MS));
+  const expired = Boolean(raw && (!session || !session.lastActivityAt || now - session.lastActivityAt > getSessionIdleLimitMs(session)));
   return { expired, admin: Boolean(expired && session && ["admin", "pengurus", "developer", "tutor"].includes(session.role)) };
 }
 

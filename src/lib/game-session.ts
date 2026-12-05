@@ -15,6 +15,7 @@ export interface LiveQuestion {
   points: "standard" | "double" | "none";
   choiceMode: "single" | "multiple";
   explanation?: string;
+  imageUrl?: string;
   // kuis_live / tebak_gambar (opsi)
   options?: string[];
   correctIndexes?: number[];
@@ -106,7 +107,7 @@ function normLoose(s: string) { return norm(s).replace(/[\p{P}\p{S}]/gu,"").repl
 
 export function toLiveQuestions(game: GameRecord): LiveQuestion[] {
   return (game.questions || []).map((q: GameQuestion) => {
-    const base = { id: q.id, type: q.type, prompt: q.prompt, timeLimitSec: q.timeLimitSec || 20, points: q.points || "standard", choiceMode: q.choiceMode || "single", explanation: q.explanation };
+    const base = { id: q.id, type: q.type, prompt: q.prompt, imageUrl: q.imageUrl, timeLimitSec: q.timeLimitSec || 20, points: q.points || "standard", choiceMode: q.choiceMode || "single", explanation: q.explanation };
     if (q.type === "kuis_live") return { ...base, options: q.options || [], correctIndexes: q.correctIndexes || [0] };
     if (q.type === "tebak_kata") return { ...base, answer: q.answer, acceptAlternatives: q.acceptAlternatives||[], hint: q.hint };
     if (q.type === "pasangkan_kata") return { ...base, pairs: q.pairs || [] };

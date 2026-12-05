@@ -127,6 +127,10 @@ export async function POST(req: NextRequest) {
       emailVerified: Boolean(authData.user.email_confirmed_at),
       lastActivityAt: Date.now(),
       origin: role === "tutor" ? "tutor" : isWargaAccount ? "warga_kode" : activeSub ? "luar_langganan" : "luar_belum_aktif",
+      ...(isWargaAccount ? {
+        wargaLegacyParticipantName: typeof authData.user.user_metadata?.warga_session_participant_name === "string" ? authData.user.user_metadata.warga_session_participant_name : undefined,
+        wargaLegacyParticipantDeviceToken: typeof authData.user.user_metadata?.warga_session_participant_device_token === "string" ? authData.user.user_metadata.warga_session_participant_device_token : undefined,
+      } : {}),
       ...(isWargaAccount ? { rw, rtRw: typeof authData.user.user_metadata?.rt_rw === "string" ? authData.user.user_metadata.rt_rw : undefined } : {}),
       expiresAt: activeSub?.expiresAt,
       watermarkText: `${authName} • ${email}`,

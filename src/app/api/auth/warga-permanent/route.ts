@@ -35,6 +35,8 @@ export async function POST(request: NextRequest) {
         role: "peserta",
         origin_type: "warga_kode",
         warga_id: wargaSession.id,
+        warga_session_participant_name: wargaSession.name,
+        warga_session_participant_device_token: wargaSession.participantDeviceToken,
         rw: wargaSession.rw,
         rt_rw: wargaSession.rtRw,
       } },

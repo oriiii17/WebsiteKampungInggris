@@ -12,6 +12,7 @@ import { getGuestApprovalStatus } from "@/lib/guest-approval";
 import { getSiteUrl } from "@/lib/site";
 import { readLocalDb } from "@/lib/db";
 import AppToastHost from "@/components/ui/AppToast";
+import SessionIdleWarning from "@/components/SessionIdleWarning";
 import { cookies } from "next/headers";
 import { ClassCartProvider } from "@/components/ClassCartProvider";
 import { CLASS_CART_SNAPSHOT_COOKIE, getSnapshotCart, parseCartSnapshot, type CartIdentity } from "@/lib/class-cart-snapshot";
@@ -77,6 +78,7 @@ export default async function RootLayout({
         <ClassCartProvider initialIdentity={cartIdentity} initialIds={initialCartIds}>
         <AppDialogProvider>
         <AppToastHost />
+        <SessionIdleWarning session={session || effectiveGuestSession} />
         <a href="#main-content" className="skip-link">Lewati ke konten utama</a>
         <Suspense fallback={null}><PublicChrome session={chromeSession} guestSession={effectiveGuestSession} initialParticipantPending={participantIsPending} sessionExpired={sessionExpiry.expired} expiredAdmin={sessionExpiry.admin} /></Suspense>
         <main id="main-content" tabIndex={-1} className="flex-1">{participantIsPending ? <GuestApprovalGate scope="attendance" initialStatus={guestApprovalStatus || "pending"} /> : children}</main>
